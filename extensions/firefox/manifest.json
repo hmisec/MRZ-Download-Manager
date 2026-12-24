@@ -1,0 +1,25 @@
+{
+  "manifest_version": 2,
+  "name": "MRZ Download Manager Integration",
+  "version": "0.1.0",
+  "description": "Free, open-source Firefox integration for MRZ Download Manager via Native Messaging.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mrz-download-manager@mrz.local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "contextMenus",
+    "downloads",
+    "nativeMessaging",
+    "storage"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_action": {
+    "default_title": "MRZ Download Manager",
+    "default_popup": "popup.html"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "MRZ Download Manager Integration",
+  "version": "0.1.0",
+  "description": "Free, open-source browser integration for MRZ Download Manager. Sends approved download links via Native Messaging with zero tracking.",
+  "permissions": [
+    "contextMenus",
+    "downloads",
+    "nativeMessaging",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MRZ Download Manager",
+    "default_popup": "popup.html"
+  }
+}

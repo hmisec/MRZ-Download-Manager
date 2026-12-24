@@ -1,0 +1,6 @@
+{
+  "name": "MRZ Download Manager",
+  "description": "Free, open-source, privacy-first multi-connection download manager with segmented HTTP/HTTPS downloads, persistent recovery, queues, bandwidth profiles, and integrity verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

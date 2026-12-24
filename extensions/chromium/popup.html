@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MRZ Download Manager</title>
+    <style>
+      body { font-family: system-ui, sans-serif; width: 260px; padding: 14px; background: #0B0F14; color: #EEF2F6; margin: 0; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      p { font-size: 12px; color: #8B98A9; margin: 0 0 10px; line-height: 1.4; }
+      label { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>MRZ Download Manager</h1>
+    <p>Local Native Messaging integration. Zero tracking. Falls back to normal browser downloads when closed.</p>
+    <label>
+      <input type="checkbox" id="toggle" checked />
+      Intercept browser downloads
+    </label>
+    <script>
+      const toggle = document.getElementById('toggle');
+      chrome.storage.local.get(['interceptionEnabled'], (res) => {
+        toggle.checked = res.interceptionEnabled !== false;
+      });
+      toggle.addEventListener('change', () => {
+        chrome.storage.local.set({ interceptionEnabled: toggle.checked });
+      });
+    </script>
+  </body>
+</html>

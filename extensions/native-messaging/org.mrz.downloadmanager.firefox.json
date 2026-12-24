@@ -1,0 +1,9 @@
+{
+  "name": "org.mrz.downloadmanager",
+  "description": "MRZ Download Manager Native Messaging Host (Firefox)",
+  "path": "C:\\Program Files\\MRZ Download Manager\\mrz-native-host.exe",
+  "type": "stdio",
+  "allowed_extensions": [
+    "mrz-download-manager@mrz.local"
+  ]
+}
