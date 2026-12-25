@@ -3,8 +3,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { DownloadEngine } from './server/download_engine.ts';
+import { grabPublicLinks } from './server/link_grabber.ts';
 import { listTestScenarios } from './server/test_server.ts';
 import { sanitizeFilename, validateDownloadUrl, validateNativeMessagingPayload } from './server/security_manager.ts';
+
+const PREVIEW_ALLOWED_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/plain; charset=utf-8',
+  csv: 'text/plain; charset=utf-8',
+  json: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+};
 
 const PORT = Number(process.env.PORT) || 3000;
 const engine = new DownloadEngine();
@@ -12,7 +27,7 @@ const engine = new DownloadEngine();
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '1mb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -51,11 +66,25 @@ async function startServer() {
     }
   });
 
+  app.post('/api/link-grabber', async (req, res) => {
+    try {
+      const url = String(req.body?.url || '').trim();
+      const result = await grabPublicLinks(url);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ pageUrl: '', totalFound: 0, duplicatesRemoved: 0, robotsNotice: null, links: [], error: (err as Error).message });
+    }
+  });
+
   app.post('/api/duplicates/check', (req, res) => {
     const filename = String(req.body?.filename || '');
     const totalBytes = typeof req.body?.totalBytes === 'number' ? req.body.totalBytes : null;
     const expectedSha256 = typeof req.body?.expectedSha256 === 'string' ? req.body.expectedSha256 : null;
     res.json(engine.checkDuplicate(filename, totalBytes, expectedSha256));
+  });
+
+  app.get('/api/duplicates/groups', (_req, res) => {
+    res.json({ groups: engine.getDuplicateGroups() });
   });
 
   // --- Downloads ---
@@ -92,6 +121,16 @@ async function startServer() {
     }
   });
 
+  app.post('/api/downloads/bulk', async (req, res) => {
+    try {
+      const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+      const result = await engine.bulkAddDownloads(entries);
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/downloads/:id/pause', (req, res) => {
     const item = engine.pauseDownload(req.params.id);
     if (!item) return res.status(404).json({ error: 'Download not found.' });
@@ -110,6 +149,36 @@ async function startServer() {
       const newUrl = String(req.body?.url || '');
       const forceRestart = Boolean(req.body?.forceRestart);
       const item = await engine.refreshDownloadUrl(req.params.id, newUrl, forceRestart);
+      if (!item) return res.status(404).json({ error: 'Download not found.' });
+      res.json(item);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/downloads/:id/mirrors', async (req, res) => {
+    try {
+      const mirror = await engine.addMirror(req.params.id, String(req.body?.url || ''));
+      if (!mirror) return res.status(404).json({ error: 'Download not found.' });
+      res.status(201).json(mirror);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/downloads/:id/mirrors/evaluate', async (req, res) => {
+    try {
+      const mirrors = await engine.evaluateMirrors(req.params.id);
+      if (!mirrors) return res.status(404).json({ error: 'Download not found.' });
+      res.json({ mirrors });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/downloads/:id/mirrors/switch', async (req, res) => {
+    try {
+      const item = await engine.switchMirror(req.params.id, String(req.body?.mirrorId || ''));
       if (!item) return res.status(404).json({ error: 'Download not found.' });
       res.json(item);
     } catch (err) {
@@ -146,6 +215,35 @@ async function startServer() {
     }
   });
 
+  app.get('/api/downloads/:id/preview', (req, res) => {
+    const item = engine.db.getState().downloads.find((d) => d.id === req.params.id);
+    if (!item || !item.destinationPath || item.status !== 'Completed') {
+      return res.status(404).json({ error: 'Completed file not available for preview.' });
+    }
+    const ext = path.extname(item.filename).replace(/^\./, '').toLowerCase();
+    const safeMime = PREVIEW_ALLOWED_MIME_BY_EXT[ext];
+    if (!safeMime) {
+      return res.status(415).json({ error: 'Safe preview is restricted to PNG/JPEG/WEBP/GIF images, PDF, and plain text files. HTML, SVG, and executables are blocked.' });
+    }
+    try {
+      const safePath = engine.fileManager.assertSafeDownloadPath(item.destinationPath);
+      if (!fs.existsSync(safePath)) {
+        return res.status(404).json({ error: 'File no longer exists on disk.' });
+      }
+      const stat = fs.statSync(safePath);
+      if (stat.size > 15 * 1024 * 1024) {
+        return res.status(413).json({ error: 'File exceeds the 15 MB safe inline preview limit.' });
+      }
+      res.setHeader('Content-Type', safeMime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'none'; script-src 'none'; sandbox");
+      res.setHeader('Content-Disposition', 'inline');
+      fs.createReadStream(safePath).pipe(res);
+    } catch {
+      res.status(403).json({ error: 'Access denied.' });
+    }
+  });
+
   app.get('/api/downloads/:id/file', (req, res) => {
     const item = engine.db.getState().downloads.find((d) => d.id === req.params.id);
     if (!item || !item.destinationPath || item.status !== 'Completed') {
@@ -177,6 +275,22 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // --- JSON Task Export / Import ---
+  app.get('/api/tasks/export', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="mrz-tasks.json"');
+    res.send(JSON.stringify(engine.exportTasks(), null, 2));
+  });
+
+  app.post('/api/tasks/import', async (req, res) => {
+    const rawTasks = Array.isArray(req.body?.tasks) ? req.body.tasks : Array.isArray(req.body) ? req.body : null;
+    if (!rawTasks) {
+      return res.status(400).json({ error: 'Expected JSON object with a "tasks" array.' });
+    }
+    const result = await engine.importTasks(rawTasks);
+    res.json(result);
+  });
+
   // --- Queues ---
   app.post('/api/queues', (req, res) => {
     const { name, maxConcurrent, priorityMode } = req.body || {};
@@ -206,6 +320,19 @@ async function startServer() {
     const deleted = engine.deleteProfile(req.params.id);
     if (!deleted) return res.status(400).json({ error: 'Built-in profiles cannot be deleted.' });
     res.json({ ok: true });
+  });
+
+  // --- Smart Network Profiles ---
+  app.patch('/api/network-profiles/:id', (req, res) => {
+    const prof = engine.updateNetworkProfile(req.params.id, req.body || {});
+    if (!prof) return res.status(404).json({ error: 'Network profile not found.' });
+    res.json(prof);
+  });
+
+  app.post('/api/network-profiles/:id/apply', (req, res) => {
+    const prof = engine.applyNetworkProfile(req.params.id);
+    if (!prof) return res.status(404).json({ error: 'Network profile not found.' });
+    res.json(prof);
   });
 
   // --- Categories ---
@@ -283,6 +410,67 @@ async function startServer() {
     }
     const updated = engine.updateSettings(filtered);
     res.json(updated);
+  });
+
+  // --- Local Control API Admin Endpoints ---
+  app.get('/api/local-api/status', (_req, res) => {
+    res.json(engine.localApi.getStatus());
+  });
+
+  app.post('/api/local-api/configure', (req, res) => {
+    const status = engine.localApi.configure({
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      rateLimitPerMin: typeof req.body?.rateLimitPerMin === 'number' ? req.body.rateLimitPerMin : undefined,
+    });
+    res.json(status);
+  });
+
+  app.post('/api/local-api/rotate-token', (_req, res) => {
+    const token = engine.localApi.rotateToken();
+    res.json({ token, status: engine.localApi.getStatus() });
+  });
+
+  app.post('/api/local-api/revoke', (_req, res) => {
+    engine.localApi.revokeToken();
+    res.json(engine.localApi.getStatus());
+  });
+
+  // --- Token-Protected Local Control API v1 (disabled by default, localhost only) ---
+  app.use('/api/local-control/v1', (req, res, next) => {
+    const ip = req.socket.remoteAddress || '';
+    const check = engine.localApi.verifyRequest({
+      authHeader: req.headers.authorization,
+      ip,
+      method: req.method,
+      path: req.originalUrl,
+    });
+    if (!check.allowed) {
+      return res.status(check.statusCode).json({ error: check.reason });
+    }
+    next();
+  });
+
+  app.get('/api/local-control/v1/status', (_req, res) => {
+    const snap = engine.getSnapshot();
+    res.json({
+      app: 'MRZ Download Manager',
+      version: snap.runtimeInfo.version,
+      metrics: snap.metrics,
+      diskSpace: snap.diskSpace,
+    });
+  });
+
+  app.get('/api/local-control/v1/downloads', (_req, res) => {
+    const items = engine.db.getState().downloads.map((d) => ({
+      id: d.id,
+      filename: d.filename,
+      status: d.status,
+      category: d.category,
+      totalBytes: d.totalBytes,
+      downloadedBytes: d.downloadedBytes,
+      speedBps: d.speedBps,
+    }));
+    res.json({ downloads: items });
   });
 
   // --- Browser Native Messaging Payload Validator ---

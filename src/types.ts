@@ -16,9 +16,13 @@ export type BandwidthProfileId = 'unrestricted' | 'gaming' | 'streaming' | 'cust
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type LanguageCode = 'en' | 'tr';
 
+export type AppMode = 'basic' | 'advanced' | 'expert';
+export type PostDownloadAction = 'none' | 'notify' | 'verify_and_notify' | 'move_category';
+
 export type NavSection =
   | 'dashboard'
   | 'downloads'
+  | 'smart'
   | 'queues'
   | 'scheduled'
   | 'categories'
@@ -27,6 +31,115 @@ export type NavSection =
   | 'browser'
   | 'plugins'
   | 'settings';
+
+export interface SmartEngineDecision {
+  strategy: 'single' | 'segmented' | 'deferred';
+  recommendedConnections: number;
+  retryMaxAttempts: number;
+  retryBaseIntervalSec: number;
+  timeoutMs: number;
+  queuePriority: 'high' | 'normal' | 'low';
+  allowResume: boolean;
+  diskSafe: boolean;
+  reasons: string[];
+  evaluatedAt: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  timestamp: string;
+  type:
+    | 'created'
+    | 'started'
+    | 'paused'
+    | 'resumed'
+    | 'completed'
+    | 'failed'
+    | 'retried'
+    | 'cancelled'
+    | 'mirror_switched';
+  message: string;
+}
+
+export interface MirrorSource {
+  id: string;
+  url: string;
+  hostname: string;
+  statusCode: number | null;
+  latencyMs: number | null;
+  supportsRange: boolean | null;
+  totalBytes: number | null;
+  reachable: boolean | null;
+  lastCheckedAt: string | null;
+  error: string | null;
+}
+
+export interface NetworkProfile {
+  id: string;
+  name: string;
+  kind: 'wifi' | 'ethernet' | 'hotspot' | 'custom';
+  maxSpeedKbps: number;
+  maxSimultaneous: number;
+  maxConnections: number;
+  pauseOnLowDisk: boolean;
+}
+
+export interface DuplicateGroup {
+  sha256: string;
+  fileSizeBytes: number;
+  files: {
+    id: string;
+    filename: string;
+    destinationPath: string | null;
+    category: string;
+    sourceDomain: string;
+    completedAt: string | null;
+  }[];
+}
+
+export interface DiskSpaceInfo {
+  availableBytes: number;
+  totalBytes: number;
+  usedBytes: number;
+  usedPercent: number;
+  lowSpaceWarning: boolean;
+  path: string;
+}
+
+export interface LocalApiAccessLog {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  ip: string;
+}
+
+export interface LocalApiPublicStatus {
+  enabled: boolean;
+  localhostOnly: boolean;
+  rateLimitPerMin: number;
+  hasToken: boolean;
+  accessLogs: LocalApiAccessLog[];
+}
+
+export interface GrabbedLink {
+  id: string;
+  url: string;
+  filename: string;
+  category: string;
+  sourceTag: string;
+  extension: string;
+}
+
+export interface LinkGrabResult {
+  pageUrl: string;
+  totalFound: number;
+  duplicatesRemoved: number;
+  robotsNotice: string | null;
+  links: GrabbedLink[];
+  error: string | null;
+}
 
 export interface SegmentState {
   index: number;
@@ -101,6 +214,10 @@ export interface DownloadItem {
   completedAt: string | null;
   resumableReason: string | null;
   resourceChanged: boolean;
+  timeline?: TimelineEvent[];
+  mirrors?: MirrorSource[];
+  smartDecision?: SmartEngineDecision | null;
+  responseHeaders?: Record<string, string> | null;
 }
 
 export interface QueueProfile {
@@ -183,6 +300,7 @@ export interface LinkAnalysisResult {
   isExecutableWarning: boolean;
   warning: string | null;
   error: string | null;
+  smartDecision?: SmartEngineDecision | null;
 }
 
 export interface DuplicateCheckResult {
@@ -235,6 +353,13 @@ export interface AppSettings {
   excludedDomains: string[];
   portableModePreference: boolean;
   privacyBlockTelemetry: boolean;
+  appMode: AppMode;
+  namingTemplate: string;
+  namingPrefix: string;
+  namingSuffix: string;
+  postDownloadAction: PostDownloadAction;
+  activeNetworkProfileId: string;
+  smartEngineEnabled: boolean;
 }
 
 export interface TestScenarioInfo {
@@ -253,11 +378,14 @@ export interface DashboardSnapshot {
   downloads: DownloadItem[];
   queues: QueueProfile[];
   profiles: DownloadProfile[];
+  networkProfiles: NetworkProfile[];
   categoryRules: CategoryRule[];
   verifications: VerificationRecord[];
   plugins: PluginEntry[];
   statistics: StatisticsSummary;
   settings: AppSettings;
+  diskSpace: DiskSpaceInfo;
+  localApi: LocalApiPublicStatus;
   metrics: {
     currentSpeedBps: number;
     totalDownloadedBytes: number;

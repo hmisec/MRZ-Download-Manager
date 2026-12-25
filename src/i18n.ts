@@ -6,6 +6,7 @@ export interface Translations {
   nav: {
     dashboard: string;
     downloads: string;
+    smart: string;
     queues: string;
     scheduled: string;
     categories: string;
@@ -14,6 +15,11 @@ export interface Translations {
     browser: string;
     plugins: string;
     settings: string;
+  };
+  modes: {
+    basic: string;
+    advanced: string;
+    expert: string;
   };
   filters: {
     all: string;
@@ -74,6 +80,7 @@ export interface Translations {
     networkIdle: string;
     networkActive: string;
     networkLimited: string;
+    diskSpace: string;
   };
   toolbar: {
     searchPlaceholder: string;
@@ -154,6 +161,7 @@ const en: Translations = {
   nav: {
     dashboard: 'Overview',
     downloads: 'Downloads',
+    smart: 'Smart Tools',
     queues: 'Download Queue',
     scheduled: 'Scheduled Downloads',
     categories: 'Categories',
@@ -162,6 +170,11 @@ const en: Translations = {
     browser: 'Browser Integration',
     plugins: 'Plugins',
     settings: 'Settings',
+  },
+  modes: {
+    basic: 'Basic',
+    advanced: 'Advanced',
+    expert: 'Expert',
   },
   filters: {
     all: 'All',
@@ -222,6 +235,7 @@ const en: Translations = {
     networkIdle: 'Idle',
     networkActive: 'Downloading',
     networkLimited: 'Speed limited',
+    diskSpace: 'Free Disk Space',
   },
   toolbar: {
     searchPlaceholder: 'Search filename or domain…',
@@ -313,6 +327,7 @@ const tr: Translations = {
   nav: {
     dashboard: 'Genel Bakış',
     downloads: 'İndirilenler',
+    smart: 'Akıllı Araçlar',
     queues: 'İndirme Kuyruğu',
     scheduled: 'Zamanlanmış İndirmeler',
     categories: 'Kategoriler',
@@ -321,6 +336,11 @@ const tr: Translations = {
     browser: 'Tarayıcı Entegrasyonu',
     plugins: 'Eklentiler',
     settings: 'Ayarlar',
+  },
+  modes: {
+    basic: 'Temel',
+    advanced: 'Gelişmiş',
+    expert: 'Uzman',
   },
   filters: {
     all: 'Tümü',
@@ -381,6 +401,7 @@ const tr: Translations = {
     networkIdle: 'Boşta',
     networkActive: 'İndiriliyor',
     networkLimited: 'Hız sınırlı',
+    diskSpace: 'Boş Disk Alanı',
   },
   toolbar: {
     searchPlaceholder: 'Dosya adı veya alan adı ara…',

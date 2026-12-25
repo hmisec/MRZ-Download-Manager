@@ -4,6 +4,7 @@ import type {
   AppSettings,
   CategoryRule,
   DownloadProfile,
+  NetworkProfile,
   PersistedState,
   PluginEntry,
   QueueProfile,
@@ -50,7 +51,23 @@ export function createDefaultSettings(): AppSettings {
     excludedDomains: ['localhost', 'intranet.local'],
     portableModePreference: isPortableMarkerPresent(),
     privacyBlockTelemetry: true,
+    appMode: 'advanced',
+    namingTemplate: '{original}',
+    namingPrefix: '',
+    namingSuffix: '',
+    postDownloadAction: 'verify_and_notify',
+    activeNetworkProfileId: 'ethernet',
+    smartEngineEnabled: true,
   };
+}
+
+export function createDefaultNetworkProfiles(): NetworkProfile[] {
+  return [
+    { id: 'wifi', name: 'Wi-Fi', kind: 'wifi', maxSpeedKbps: 0, maxSimultaneous: 3, maxConnections: 8, pauseOnLowDisk: true },
+    { id: 'ethernet', name: 'Ethernet', kind: 'ethernet', maxSpeedKbps: 0, maxSimultaneous: 4, maxConnections: 12, pauseOnLowDisk: true },
+    { id: 'hotspot', name: 'Mobile Hotspot', kind: 'hotspot', maxSpeedKbps: 1024, maxSimultaneous: 1, maxConnections: 2, pauseOnLowDisk: true },
+    { id: 'custom', name: 'Custom Profile', kind: 'custom', maxSpeedKbps: 4096, maxSimultaneous: 2, maxConnections: 6, pauseOnLowDisk: true },
+  ];
 }
 
 export function createDefaultQueues(): QueueProfile[] {
@@ -266,10 +283,11 @@ export class DatabaseManager {
 
   private loadState(): PersistedState {
     const defaults: PersistedState = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       downloads: [],
       queues: createDefaultQueues(),
       profiles: createDefaultProfiles(),
+      networkProfiles: createDefaultNetworkProfiles(),
       categoryRules: createDefaultCategoryRules(),
       verifications: [],
       plugins: createDefaultPlugins(),
@@ -292,12 +310,18 @@ export class DatabaseManager {
         actualSha512: d.actualSha512 ?? null,
         mimeMismatchWarning: Boolean(d.mimeMismatchWarning),
         profileId: d.profileId || 'normal',
+        timeline: Array.isArray(d.timeline) ? d.timeline : [],
+        mirrors: Array.isArray(d.mirrors) ? d.mirrors : [],
       }));
       return {
-        schemaVersion: 2,
+        schemaVersion: 3,
         downloads,
         queues,
         profiles: Array.isArray(parsed.profiles) && parsed.profiles.length > 0 ? parsed.profiles : defaults.profiles,
+        networkProfiles:
+          Array.isArray(parsed.networkProfiles) && parsed.networkProfiles.length > 0
+            ? parsed.networkProfiles
+            : defaults.networkProfiles,
         categoryRules:
           Array.isArray(parsed.categoryRules) && parsed.categoryRules.length > 0
             ? parsed.categoryRules

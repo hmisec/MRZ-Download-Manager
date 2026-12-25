@@ -18,6 +18,62 @@ export type ThemePreference = 'dark' | 'light' | 'system';
 
 export type LanguageCode = 'en' | 'tr';
 
+export type AppMode = 'basic' | 'advanced' | 'expert';
+
+export type PostDownloadAction = 'none' | 'notify' | 'verify_and_notify' | 'move_category';
+
+export interface TimelineEvent {
+  id: string;
+  timestamp: string;
+  type:
+    | 'created'
+    | 'started'
+    | 'paused'
+    | 'resumed'
+    | 'completed'
+    | 'failed'
+    | 'retried'
+    | 'cancelled'
+    | 'mirror_switched';
+  message: string;
+}
+
+export interface MirrorSource {
+  id: string;
+  url: string;
+  hostname: string;
+  statusCode: number | null;
+  latencyMs: number | null;
+  supportsRange: boolean | null;
+  totalBytes: number | null;
+  reachable: boolean | null;
+  lastCheckedAt: string | null;
+  error: string | null;
+}
+
+export interface NetworkProfile {
+  id: string;
+  name: string;
+  kind: 'wifi' | 'ethernet' | 'hotspot' | 'custom';
+  maxSpeedKbps: number;
+  maxSimultaneous: number;
+  maxConnections: number;
+  pauseOnLowDisk: boolean;
+}
+
+export interface DuplicateGroup {
+  sha256: string;
+  fileSizeBytes: number;
+  files: {
+    id: string;
+    filename: string;
+    destinationPath: string | null;
+    category: string;
+    sourceDomain: string;
+    completedAt: string | null;
+  }[];
+}
+
 export interface SegmentState {
   index: number;
   startByte: number;
@@ -91,6 +147,10 @@ export interface DownloadItem {
   completedAt: string | null;
   resumableReason: string | null;
   resourceChanged: boolean;
+  timeline?: TimelineEvent[];
+  mirrors?: MirrorSource[];
+  smartDecision?: import('./smart_engine.ts').SmartEngineDecision | null;
+  responseHeaders?: Record<string, string> | null;
 }
 
 export interface QueueProfile {
@@ -183,6 +243,7 @@ export interface LinkAnalysisResult {
   isExecutableWarning: boolean;
   warning: string | null;
   error: string | null;
+  smartDecision?: import('./smart_engine.ts').SmartEngineDecision | null;
 }
 
 export interface DuplicateCheckResult {
@@ -235,6 +296,14 @@ export interface AppSettings {
   excludedDomains: string[];
   portableModePreference: boolean;
   privacyBlockTelemetry: boolean;
+  // V3 fields
+  appMode: AppMode;
+  namingTemplate: string;
+  namingPrefix: string;
+  namingSuffix: string;
+  postDownloadAction: PostDownloadAction;
+  activeNetworkProfileId: string;
+  smartEngineEnabled: boolean;
 }
 
 export interface PersistedState {
@@ -242,6 +311,7 @@ export interface PersistedState {
   downloads: DownloadItem[];
   queues: QueueProfile[];
   profiles: DownloadProfile[];
+  networkProfiles: NetworkProfile[];
   categoryRules: CategoryRule[];
   verifications: VerificationRecord[];
   plugins: PluginEntry[];
@@ -266,11 +336,14 @@ export interface DashboardSnapshot {
   downloads: DownloadItem[];
   queues: QueueProfile[];
   profiles: DownloadProfile[];
+  networkProfiles: NetworkProfile[];
   categoryRules: CategoryRule[];
   verifications: VerificationRecord[];
   plugins: PluginEntry[];
   statistics: StatisticsSummary;
   settings: AppSettings;
+  diskSpace: import('./disk_monitor.ts').DiskSpaceInfo;
+  localApi: import('./local_api.ts').LocalApiPublicStatus;
   metrics: {
     currentSpeedBps: number;
     totalDownloadedBytes: number;

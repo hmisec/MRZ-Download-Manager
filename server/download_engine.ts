@@ -8,16 +8,23 @@ import type {
   DownloadItem,
   DownloadProfile,
   DuplicateCheckResult,
+  DuplicateGroup,
   LinkAnalysisResult,
+  MirrorSource,
+  NetworkProfile,
   PluginEntry,
   QueueProfile,
   SegmentState,
   SpeedSample,
   StatisticsSummary,
+  TimelineEvent,
 } from './types.ts';
 import { DATA_ROOT, DatabaseManager, isPortableMarkerPresent } from './database_manager.ts';
+import { canFitDownload, getDiskSpaceInfo } from './disk_monitor.ts';
 import { FileManager } from './file_manager.ts';
 import { IntegrityChecker } from './integrity_checker.ts';
+import { LocalControlApiManager } from './local_api.ts';
+import { applyNamingTemplate, evaluateDownloadStrategy } from './smart_engine.ts';
 import {
   detectCategoryFromFile,
   extractFilenameFromDisposition,
@@ -52,6 +59,7 @@ interface ProbeResult {
   isInternalTest: boolean;
   scenarioId: string | null;
   expectedSha256: string | null;
+  responseHeaders: Record<string, string>;
 }
 
 interface ActiveTaskHandle {
@@ -127,6 +135,7 @@ export class DownloadEngine {
   readonly fileManager: FileManager;
   readonly integrity: IntegrityChecker;
   readonly bandwidth: BandwidthController;
+  readonly localApi: LocalControlApiManager;
 
   private activeHandles = new Map<string, ActiveTaskHandle>();
   private retryTimers = new Map<string, NodeJS.Timeout>();
@@ -138,11 +147,35 @@ export class DownloadEngine {
     this.fileManager = new FileManager();
     this.integrity = new IntegrityChecker();
     this.bandwidth = new BandwidthController();
+    this.localApi = new LocalControlApiManager();
 
     this.ticker = setInterval(() => this.onMetricsTick(), 1000);
     if (this.db.getState().settings.autoResumeOnStartup) {
       setTimeout(() => this.resumeInterruptedOnStartup(), 500);
     }
+  }
+
+  private addTimelineEvent(item: DownloadItem, type: TimelineEvent['type'], message: string): void {
+    if (!Array.isArray(item.timeline)) item.timeline = [];
+    item.timeline.unshift({
+      id: crypto.randomUUID().slice(0, 8),
+      timestamp: new Date().toISOString(),
+      type,
+      message,
+    });
+    if (item.timeline.length > 80) {
+      item.timeline.pop();
+    }
+  }
+
+  private getRecentFailureCount(domain: string): number {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    return this.db.getState().downloads.filter(
+      (d) =>
+        d.sourceDomain === domain &&
+        (d.status === 'Failed' || d.retryCount > 0) &&
+        new Date(d.updatedAt).getTime() >= dayAgo
+    ).length;
   }
 
   private resumeInterruptedOnStartup(): void {
@@ -307,13 +340,21 @@ export class DownloadEngine {
         mimeType: spec.mimeType,
         totalBytes: spec.sizeBytes,
         supportsRange: spec.supportsRange,
-        serverHeader: 'MRZ-Local-Test-Server/2.0',
+        serverHeader: 'MRZ-Local-Test-Server/3.0',
         etag: getTestScenarioEtag(spec, downloadId, isResume),
         lastModified: getTestScenarioLastModified(spec),
         statusCode: spec.supportsRange ? 206 : 200,
         isInternalTest: true,
         scenarioId: spec.id,
         expectedSha256: getExpectedSha256ForScenario(spec.id),
+        responseHeaders: {
+          server: 'MRZ-Local-Test-Server/3.0',
+          'content-type': spec.mimeType,
+          'content-length': String(spec.sizeBytes),
+          'accept-ranges': spec.supportsRange ? 'bytes' : 'none',
+          etag: getTestScenarioEtag(spec, downloadId, isResume),
+          'last-modified': getTestScenarioLastModified(spec),
+        },
       };
     }
 
@@ -395,6 +436,14 @@ export class DownloadEngine {
       const filename = extractFilenameFromDisposition(disposition) || extractFilenameFromUrl(finalUrl);
       const mimeType = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
 
+      const safeHeaders: Record<string, string> = {};
+      res.headers.forEach((val, key) => {
+        const lk = key.toLowerCase();
+        if (lk !== 'set-cookie' && lk !== 'authorization' && lk !== 'proxy-authorization') {
+          safeHeaders[lk] = val.slice(0, 240);
+        }
+      });
+
       return {
         finalUrl,
         sourceDomain: hostname,
@@ -409,6 +458,7 @@ export class DownloadEngine {
         isInternalTest: false,
         scenarioId: null,
         expectedSha256: null,
+        responseHeaders: safeHeaders,
       };
     } finally {
       clearTimeout(timeout);
@@ -440,14 +490,23 @@ export class DownloadEngine {
     }
 
     try {
+      const probeStart = Date.now();
       const probe = await this.probeRemote(validated.normalizedUrl, 'probe-only', false);
-      let recommended = 1;
-      if (probe.supportsRange) {
-        if (probe.totalBytes && probe.totalBytes < 1024 * 1024) recommended = 2;
-        else if (probe.totalBytes && probe.totalBytes < 3 * 1024 * 1024) recommended = 4;
-        else recommended = this.db.getState().settings.defaultConnectionsPerDownload;
-      }
+      const latencyMs = Date.now() - probeStart;
+      const state = this.db.getState();
+      const smartDecision = evaluateDownloadStrategy({
+        fileSizeBytes: probe.totalBytes,
+        supportsRange: probe.supportsRange,
+        recentFailures: this.getRecentFailureCount(probe.sourceDomain),
+        activeDownloads: this.activeHandles.size,
+        maxConfiguredConnections: state.settings.defaultConnectionsPerDownload,
+        disk: getDiskSpaceInfo(),
+        bandwidthLimitBps: this.bandwidth.getEffectiveGlobalLimitBps(state.settings),
+        latencyMs,
+      });
+      const recommended = smartDecision.recommendedConnections;
       const execWarn = isExecutableFilename(probe.filename);
+      const diskCheck = canFitDownload(probe.totalBytes);
       return {
         valid: true,
         reachable: true,
@@ -464,12 +523,15 @@ export class DownloadEngine {
         lastModified: probe.lastModified,
         recommendedConnections: recommended,
         isExecutableWarning: execWarn,
-        warning: !probe.supportsRange
-          ? 'Server does not support HTTP Range; single-connection mode recommended.'
-          : execWarn
-            ? 'Executable file extension detected. Verify publisher and checksum before running.'
-            : null,
+        warning: !diskCheck.fits
+          ? diskCheck.message
+          : !probe.supportsRange
+            ? 'Server does not support HTTP Range; single-connection mode recommended.'
+            : execWarn
+              ? 'Executable file extension detected. Verify publisher and checksum before running.'
+              : null,
         error: null,
+        smartDecision,
       };
     } catch (err) {
       const e = err as Error & { code?: string };
@@ -558,9 +620,22 @@ export class DownloadEngine {
     const scenario = validated.isInternalTest && validated.scenario ? getTestScenarioSpec(validated.scenario) : null;
     const profile = state.profiles.find((p) => p.id === (input.profileId || state.settings.defaultDownloadProfileId)) || state.profiles[0];
 
-    let initialFilename = sanitizeFilename(
+    const rawBaseName = sanitizeFilename(
       input.filename || scenario?.filename || extractFilenameFromUrl(validated.normalizedUrl)
     );
+    const initialMime = scenario?.mimeType || 'application/octet-stream';
+    const initialCategory = detectCategoryFromFile(rawBaseName, initialMime, state.categoryRules);
+
+    let initialFilename = input.filename
+      ? rawBaseName
+      : sanitizeFilename(
+          applyNamingTemplate(state.settings.namingTemplate, {
+            originalFilename: rawBaseName,
+            category: initialCategory,
+            prefix: state.settings.namingPrefix,
+            suffix: state.settings.namingSuffix,
+          })
+        );
 
     const dup = this.checkDuplicate(initialFilename, scenario?.sizeBytes ?? null, input.expectedSha256);
     if (dup.hasDuplicate && dup.existing) {
@@ -576,12 +651,34 @@ export class DownloadEngine {
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const mimeType = scenario?.mimeType || 'application/octet-stream';
+    const mimeType = initialMime;
     const category = detectCategoryFromFile(initialFilename, mimeType, state.categoryRules);
     const expectedSha = sanitizeExpectedSha256(input.expectedSha256) || (scenario ? getExpectedSha256ForScenario(scenario.id) : null);
+
+    const disk = getDiskSpaceInfo();
+    const smartDecision = state.settings.smartEngineEnabled
+      ? evaluateDownloadStrategy({
+          fileSizeBytes: scenario ? scenario.sizeBytes : null,
+          supportsRange: scenario ? scenario.supportsRange : null,
+          recentFailures: this.getRecentFailureCount(validated.hostname),
+          activeDownloads: this.activeHandles.size,
+          maxConfiguredConnections: input.connections ?? profile?.connections ?? state.settings.defaultConnectionsPerDownload,
+          disk,
+          bandwidthLimitBps: this.bandwidth.getEffectiveGlobalLimitBps(state.settings),
+        })
+      : null;
+
     const connectionsConfigured = Math.max(
       1,
-      Math.min(16, Math.round(input.connections ?? profile?.connections ?? state.settings.defaultConnectionsPerDownload))
+      Math.min(
+        16,
+        Math.round(
+          input.connections ??
+            (smartDecision ? smartDecision.recommendedConnections : undefined) ??
+            profile?.connections ??
+            state.settings.defaultConnectionsPerDownload
+        )
+      )
     );
     const queueId =
       profile?.scheduleOnly && state.queues.some((q) => q.id === 'scheduled')
@@ -619,9 +716,9 @@ export class DownloadEngine {
       isMedia: isDirectMediaFile(initialFilename, mimeType),
       queueId,
       profileId: profile?.id || 'normal',
-      priority: input.priority || 'normal',
+      priority: input.priority || smartDecision?.queuePriority || 'normal',
       retryCount: 0,
-      maxRetries: profile?.maxRetries ?? state.settings.maxRetries,
+      maxRetries: smartDecision?.retryMaxAttempts ?? profile?.maxRetries ?? state.settings.maxRetries,
       perDownloadSpeedLimitKbps: Math.max(0, Number(input.perDownloadSpeedLimitKbps ?? profile?.speedLimitKbps ?? 0)),
       segments: [],
       createdAt: now,
@@ -629,14 +726,31 @@ export class DownloadEngine {
       completedAt: null,
       resumableReason: null,
       resourceChanged: false,
+      timeline: [],
+      mirrors: [],
+      smartDecision,
+      responseHeaders: null,
     };
+
+    this.addTimelineEvent(
+      item,
+      'created',
+      smartDecision
+        ? `Added to queue (${smartDecision.strategy}, ${connectionsConfigured} conn${connectionsConfigured === 1 ? '' : 's'}).`
+        : `Added to queue (${connectionsConfigured} conn${connectionsConfigured === 1 ? '' : 's'}).`
+    );
 
     state.downloads.unshift(item);
     this.db.flushNow();
 
-    const shouldStartNow = input.startImmediately !== false && !profile?.scheduleOnly;
+    const shouldStartNow = input.startImmediately !== false && !profile?.scheduleOnly && (smartDecision ? smartDecision.diskSafe : true);
     if (shouldStartNow && this.activeHandles.size < Math.max(1, state.settings.maxSimultaneousDownloads)) {
       void this.startDownloadExecution(item.id, false);
+    } else if (smartDecision && !smartDecision.diskSafe) {
+      item.status = 'Paused';
+      item.errorMessage = 'Deferred by Smart Engine: insufficient free disk space.';
+      this.addTimelineEvent(item, 'paused', 'Deferred due to low available disk space.');
+      this.db.flushNow();
     } else {
       this.pumpQueues();
     }
@@ -809,6 +923,7 @@ export class DownloadEngine {
     item.errorCode = null;
     item.resourceChanged = false;
     item.updatedAt = new Date().toISOString();
+    this.addTimelineEvent(item, isResume ? 'resumed' : 'started', isResume ? 'Resuming transfer from saved progress.' : 'Connecting to remote server.');
     this.db.flushNow();
 
     try {
@@ -851,11 +966,24 @@ export class DownloadEngine {
       item.supportsRange = probe.supportsRange;
       item.etag = probe.etag;
       item.lastModified = probe.lastModified;
+      item.responseHeaders = probe.responseHeaders;
       item.isMedia = isDirectMediaFile(item.filename, item.mimeType);
       item.category = detectCategoryFromFile(item.filename, item.mimeType, state.categoryRules);
       item.isExecutableWarning = isExecutableFilename(item.filename);
       if (probe.expectedSha256 && !item.expectedSha256) {
         item.expectedSha256 = probe.expectedSha256;
+      }
+
+      if (state.settings.smartEngineEnabled) {
+        item.smartDecision = evaluateDownloadStrategy({
+          fileSizeBytes: probe.totalBytes,
+          supportsRange: probe.supportsRange,
+          recentFailures: this.getRecentFailureCount(probe.sourceDomain),
+          activeDownloads: this.activeHandles.size,
+          maxConfiguredConnections: item.connectionsConfigured,
+          disk: getDiskSpaceInfo(),
+          bandwidthLimitBps: this.bandwidth.getEffectiveGlobalLimitBps(state.settings),
+        });
       }
 
       item.resumableReason = !item.supportsRange
@@ -926,6 +1054,7 @@ export class DownloadEngine {
         item.status = 'Failed';
         item.errorCode = 'INTEGRITY_MISMATCH';
         item.errorMessage = 'File verification failed: checksum or size did not match expected values.';
+        this.addTimelineEvent(item, 'failed', 'Integrity verification failed (checksum or size mismatch).');
         state.statsEvents.push({
           id: crypto.randomUUID(),
           timestamp: new Date().toISOString(),
@@ -939,6 +1068,11 @@ export class DownloadEngine {
         item.verificationStatus = record.status === 'missing' ? 'unverified' : record.status;
         item.status = 'Completed';
         item.completedAt = new Date().toISOString();
+        this.addTimelineEvent(
+          item,
+          'completed',
+          `Completed (${Math.round(item.downloadedBytes / 1024)} KB) — status: ${item.verificationStatus}.`
+        );
         state.statsEvents.push({
           id: crypto.randomUUID(),
           timestamp: item.completedAt,
@@ -994,6 +1128,7 @@ export class DownloadEngine {
       if (isResetOrTransient && settings.autoRetry && item.retryCount < item.maxRetries && item.supportsRange !== false) {
         item.retryCount += 1;
         item.status = 'Interrupted';
+        this.addTimelineEvent(item, 'retried', `${code}: scheduling automatic retry (${item.retryCount}/${item.maxRetries}).`);
         state.statsEvents.push({
           id: crypto.randomUUID(),
           timestamp: new Date().toISOString(),
@@ -1013,6 +1148,7 @@ export class DownloadEngine {
       } else {
         item.status = code === 'ECONNRESET' ? 'Interrupted' : 'Failed';
         if (item.status === 'Failed') {
+          this.addTimelineEvent(item, 'failed', `Failed (${code}): ${message}`);
           state.statsEvents.push({
             id: crypto.randomUUID(),
             timestamp: new Date().toISOString(),
@@ -1062,6 +1198,7 @@ export class DownloadEngine {
       item.connectionsActive = 0;
       item.etaSeconds = null;
       item.updatedAt = new Date().toISOString();
+      this.addTimelineEvent(item, 'paused', 'Download paused by user.');
       this.db.flushNow();
     }
     this.pumpQueues();
@@ -1145,6 +1282,7 @@ export class DownloadEngine {
     }
     this.bandwidth.clearDownload(item.id);
     item.updatedAt = new Date().toISOString();
+    this.addTimelineEvent(item, 'cancelled', 'Download cancelled.');
     this.db.flushNow();
     this.pumpQueues();
     return item;
@@ -1219,6 +1357,19 @@ export class DownloadEngine {
       excludedDomains: Array.isArray(partial.excludedDomains)
         ? partial.excludedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
         : state.settings.excludedDomains,
+      appMode: partial.appMode === 'basic' || partial.appMode === 'advanced' || partial.appMode === 'expert' ? partial.appMode : state.settings.appMode,
+      namingTemplate: typeof partial.namingTemplate === 'string' && partial.namingTemplate.trim() ? partial.namingTemplate.trim().slice(0, 120) : state.settings.namingTemplate,
+      namingPrefix: typeof partial.namingPrefix === 'string' ? partial.namingPrefix.trim().slice(0, 40) : state.settings.namingPrefix,
+      namingSuffix: typeof partial.namingSuffix === 'string' ? partial.namingSuffix.trim().slice(0, 40) : state.settings.namingSuffix,
+      postDownloadAction:
+        partial.postDownloadAction === 'none' ||
+        partial.postDownloadAction === 'notify' ||
+        partial.postDownloadAction === 'verify_and_notify' ||
+        partial.postDownloadAction === 'move_category'
+          ? partial.postDownloadAction
+          : state.settings.postDownloadAction,
+      smartEngineEnabled: typeof partial.smartEngineEnabled === 'boolean' ? partial.smartEngineEnabled : state.settings.smartEngineEnabled,
+      activeNetworkProfileId: typeof partial.activeNetworkProfileId === 'string' ? partial.activeNetworkProfileId : state.settings.activeNetworkProfileId,
     };
     this.db.flushNow();
     this.pumpQueues();
@@ -1414,6 +1565,271 @@ export class DownloadEngine {
     this.db.flushNow();
   }
 
+  // --- V3 Bulk URL Import ---
+  async bulkAddDownloads(entries: {
+    url: string;
+    filename?: string;
+    queueId?: string;
+    priority?: 'high' | 'normal' | 'low';
+    startImmediately?: boolean;
+  }[]): Promise<{
+    added: DownloadItem[];
+    skippedDuplicates: string[];
+    invalid: { url: string; reason: string }[];
+  }> {
+    const added: DownloadItem[] = [];
+    const skippedDuplicates: string[] = [];
+    const invalid: { url: string; reason: string }[] = [];
+    const seenInBatch = new Set<string>();
+
+    const capped = entries.slice(0, 500);
+    for (const entry of capped) {
+      const rawUrl = String(entry?.url || '').trim();
+      if (!rawUrl) continue;
+      if (seenInBatch.has(rawUrl)) {
+        skippedDuplicates.push(rawUrl);
+        continue;
+      }
+      seenInBatch.add(rawUrl);
+
+      const check = await validateDownloadUrl(rawUrl);
+      if (!check.valid) {
+        invalid.push({ url: rawUrl, reason: check.reason || 'Invalid or blocked URL.' });
+        continue;
+      }
+
+      const candidateName = sanitizeFilename(entry.filename || extractFilenameFromUrl(check.normalizedUrl));
+      const existingByUrl = this.db.getState().downloads.find(
+        (d) => d.url === check.normalizedUrl && d.status !== 'Cancelled'
+      );
+      if (existingByUrl) {
+        skippedDuplicates.push(rawUrl);
+        continue;
+      }
+
+      try {
+        const item = await this.addDownload({
+          url: check.normalizedUrl,
+          filename: entry.filename ? candidateName : undefined,
+          queueId: entry.queueId,
+          priority: entry.priority || 'normal',
+          startImmediately: entry.startImmediately === true,
+          duplicateAction: 'rename',
+        });
+        added.push(item);
+      } catch (err) {
+        invalid.push({ url: rawUrl, reason: (err as Error).message });
+      }
+    }
+
+    return { added, skippedDuplicates, invalid };
+  }
+
+  // --- V3 Mirrors & Smart Server Selection ---
+  async addMirror(downloadId: string, rawUrl: string): Promise<MirrorSource | null> {
+    const item = this.db.getState().downloads.find((d) => d.id === downloadId);
+    if (!item) return null;
+    const check = await validateDownloadUrl(rawUrl);
+    if (!check.valid) throw new Error(check.reason || 'Invalid mirror URL.');
+    if (!Array.isArray(item.mirrors)) item.mirrors = [];
+    if (item.mirrors.some((m) => m.url === check.normalizedUrl)) {
+      throw new Error('Mirror URL already exists for this download.');
+    }
+    const mirror: MirrorSource = {
+      id: `mir-${crypto.randomUUID().slice(0, 8)}`,
+      url: check.normalizedUrl,
+      hostname: check.hostname,
+      statusCode: null,
+      latencyMs: null,
+      supportsRange: null,
+      totalBytes: null,
+      reachable: null,
+      lastCheckedAt: null,
+      error: null,
+    };
+    item.mirrors.push(mirror);
+    this.db.flushNow();
+    return mirror;
+  }
+
+  async evaluateMirrors(downloadId: string): Promise<MirrorSource[] | null> {
+    const item = this.db.getState().downloads.find((d) => d.id === downloadId);
+    if (!item) return null;
+    if (!Array.isArray(item.mirrors)) item.mirrors = [];
+
+    for (const mirror of item.mirrors) {
+      const start = Date.now();
+      try {
+        const probe = await this.probeRemote(mirror.url, item.id, false);
+        mirror.latencyMs = Date.now() - start;
+        mirror.statusCode = probe.statusCode;
+        mirror.supportsRange = probe.supportsRange;
+        mirror.totalBytes = probe.totalBytes;
+        mirror.reachable = true;
+        mirror.error = null;
+      } catch (err) {
+        mirror.latencyMs = null;
+        mirror.reachable = false;
+        mirror.statusCode = null;
+        mirror.error = (err as Error).message;
+      }
+      mirror.lastCheckedAt = new Date().toISOString();
+    }
+
+    item.mirrors.sort((a, b) => {
+      if (a.reachable && !b.reachable) return -1;
+      if (!a.reachable && b.reachable) return 1;
+      if (a.supportsRange && !b.supportsRange) return -1;
+      if (!a.supportsRange && b.supportsRange) return 1;
+      return (a.latencyMs ?? 99999) - (b.latencyMs ?? 99999);
+    });
+
+    this.db.flushNow();
+    return item.mirrors;
+  }
+
+  async switchMirror(downloadId: string, mirrorId: string): Promise<DownloadItem | null> {
+    const item = this.db.getState().downloads.find((d) => d.id === downloadId);
+    if (!item) return null;
+    const mirror = (item.mirrors || []).find((m) => m.id === mirrorId);
+    if (!mirror) throw new Error('Mirror not found.');
+
+    if (item.downloadedBytes > 0 && item.totalBytes !== null && mirror.totalBytes !== null && item.totalBytes !== mirror.totalBytes) {
+      throw new Error('Mirror file size differs from current download; cannot safely switch mid-transfer.');
+    }
+
+    const oldDomain = item.sourceDomain;
+    item.url = mirror.url;
+    item.sourceDomain = mirror.hostname;
+    item.updatedAt = new Date().toISOString();
+    this.addTimelineEvent(item, 'mirror_switched', `Switched source mirror from ${oldDomain} to ${mirror.hostname}.`);
+    this.db.flushNow();
+    return item;
+  }
+
+  // --- V3 Duplicate File Groups (by actual SHA-256) ---
+  getDuplicateGroups(): DuplicateGroup[] {
+    const groups = new Map<string, DuplicateGroup>();
+    for (const item of this.db.getState().downloads) {
+      if (item.status !== 'Completed' || !item.actualSha256) continue;
+      const hash = item.actualSha256.toLowerCase();
+      let g = groups.get(hash);
+      if (!g) {
+        g = { sha256: hash, fileSizeBytes: item.downloadedBytes, files: [] };
+        groups.set(hash, g);
+      }
+      g.files.push({
+        id: item.id,
+        filename: item.filename,
+        destinationPath: item.destinationPath,
+        category: item.category,
+        sourceDomain: item.sourceDomain,
+        completedAt: item.completedAt,
+      });
+    }
+    return Array.from(groups.values()).filter((g) => g.files.length >= 2);
+  }
+
+  // --- V3 Smart Network Profiles ---
+  updateNetworkProfile(id: string, partial: Partial<NetworkProfile>): NetworkProfile | null {
+    const prof = this.db.getState().networkProfiles.find((p) => p.id === id);
+    if (!prof) return null;
+    if (typeof partial.name === 'string' && partial.name.trim()) prof.name = partial.name.trim().slice(0, 48);
+    if (typeof partial.maxSpeedKbps === 'number') prof.maxSpeedKbps = Math.max(0, Math.round(partial.maxSpeedKbps));
+    if (typeof partial.maxSimultaneous === 'number') prof.maxSimultaneous = Math.max(1, Math.min(10, Math.round(partial.maxSimultaneous)));
+    if (typeof partial.maxConnections === 'number') prof.maxConnections = Math.max(1, Math.min(16, Math.round(partial.maxConnections)));
+    if (typeof partial.pauseOnLowDisk === 'boolean') prof.pauseOnLowDisk = partial.pauseOnLowDisk;
+    this.db.flushNow();
+    return prof;
+  }
+
+  applyNetworkProfile(id: string): NetworkProfile | null {
+    const state = this.db.getState();
+    const prof = state.networkProfiles.find((p) => p.id === id);
+    if (!prof) return null;
+    state.settings.activeNetworkProfileId = prof.id;
+    state.settings.globalSpeedLimitKbps = prof.maxSpeedKbps;
+    state.settings.maxSimultaneousDownloads = prof.maxSimultaneous;
+    state.settings.defaultConnectionsPerDownload = prof.maxConnections;
+    state.settings.bandwidthProfile = prof.maxSpeedKbps > 0 ? 'custom' : 'unrestricted';
+    this.db.flushNow();
+    this.pumpQueues();
+    return prof;
+  }
+
+  // --- V3 JSON Task Export / Import (excludes credentials/cookies/tokens by default) ---
+  exportTasks(): {
+    exportedAt: string;
+    app: string;
+    version: string;
+    tasks: {
+      url: string;
+      filename: string;
+      category: string;
+      queueId: string;
+      priority: 'high' | 'normal' | 'low';
+      expectedSha256: string | null;
+      perDownloadSpeedLimitKbps: number;
+    }[];
+  } {
+    const tasks = this.db.getState().downloads.map((d) => {
+      let cleanUrl = d.url;
+      try {
+        const parsed = new URL(d.url);
+        parsed.username = '';
+        parsed.password = '';
+        cleanUrl = parsed.toString();
+      } catch {
+        // leave mrz-test:// intact
+      }
+      return {
+        url: cleanUrl,
+        filename: d.filename,
+        category: d.category,
+        queueId: d.queueId,
+        priority: d.priority,
+        expectedSha256: d.expectedSha256,
+        perDownloadSpeedLimitKbps: d.perDownloadSpeedLimitKbps,
+      };
+    });
+    return {
+      exportedAt: new Date().toISOString(),
+      app: 'MRZ Download Manager',
+      version: '0.3.0',
+      tasks,
+    };
+  }
+
+  async importTasks(rawTasks: unknown[]): Promise<{ imported: number; skipped: number }> {
+    let imported = 0;
+    let skipped = 0;
+    const list = Array.isArray(rawTasks) ? rawTasks.slice(0, 500) : [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') {
+        skipped += 1;
+        continue;
+      }
+      const r = raw as Record<string, unknown>;
+      const url = typeof r.url === 'string' ? r.url : '';
+      try {
+        await this.addDownload({
+          url,
+          filename: typeof r.filename === 'string' ? r.filename : undefined,
+          queueId: typeof r.queueId === 'string' ? r.queueId : undefined,
+          priority: r.priority === 'high' || r.priority === 'low' ? r.priority : 'normal',
+          expectedSha256: typeof r.expectedSha256 === 'string' ? r.expectedSha256 : null,
+          perDownloadSpeedLimitKbps: typeof r.perDownloadSpeedLimitKbps === 'number' ? r.perDownloadSpeedLimitKbps : 0,
+          startImmediately: false,
+          duplicateAction: 'rename',
+        });
+        imported += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+    return { imported, skipped };
+  }
+
   getSnapshot(): DashboardSnapshot {
     const state = this.db.getState();
     let currentSpeedBps = 0;
@@ -1452,11 +1868,14 @@ export class DownloadEngine {
       downloads: state.downloads,
       queues: state.queues,
       profiles: state.profiles,
+      networkProfiles: state.networkProfiles,
       categoryRules: state.categoryRules,
       verifications: state.verifications,
       plugins: state.plugins,
       statistics: this.computeStatistics(),
       settings: state.settings,
+      diskSpace: getDiskSpaceInfo(),
+      localApi: this.localApi.getStatus(),
       metrics: {
         currentSpeedBps,
         totalDownloadedBytes,
@@ -1470,8 +1889,8 @@ export class DownloadEngine {
       },
       speedHistory: this.speedHistory,
       runtimeInfo: {
-        version: '0.2.0',
-        engine: 'MRZ Native HTTP Range Engine (Preview Runtime)',
+        version: '0.3.0',
+        engine: 'MRZ Smart HTTP Range Engine (Preview Runtime)',
         platform: `${process.platform} / Node ${process.version}`,
         storageDir: DATA_ROOT,
         portableModeActive: isPortableMarkerPresent(),

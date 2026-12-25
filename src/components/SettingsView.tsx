@@ -1,10 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
-import { Download, Upload, Plus, Trash2 } from 'lucide-react';
+import { Download, Upload, Plus, Trash2, KeyRound, ShieldOff } from 'lucide-react';
 import type {
+  AppMode,
   AppSettings,
   BandwidthProfileId,
   DownloadProfile,
   LanguageCode,
+  LocalApiPublicStatus,
+  NetworkProfile,
+  PostDownloadAction,
   ThemePreference,
 } from '../types';
 import type { Translations } from '../i18n';
@@ -12,6 +16,8 @@ import type { Translations } from '../i18n';
 interface SettingsViewProps {
   settings: AppSettings;
   profiles: DownloadProfile[];
+  networkProfiles: NetworkProfile[];
+  localApi: LocalApiPublicStatus;
   runtimeInfo: {
     version: string;
     engine: string;
@@ -25,6 +31,10 @@ interface SettingsViewProps {
   onCreateProfile: (input: Partial<DownloadProfile>) => Promise<void>;
   onUpdateProfile: (id: string, partial: Partial<DownloadProfile>) => Promise<void>;
   onDeleteProfile: (id: string) => Promise<void>;
+  onApplyNetworkProfile: (id: string) => Promise<void>;
+  onUpdateNetworkProfile: (id: string, partial: Partial<NetworkProfile>) => Promise<void>;
+  onRefreshState: () => Promise<void>;
+  onNotify: (msg: string, kind?: 'info' | 'error') => void;
 }
 
 type SettingsTab =
@@ -44,6 +54,8 @@ type SettingsTab =
 export function SettingsView({
   settings,
   profiles,
+  networkProfiles,
+  localApi,
   runtimeInfo,
   t,
   onSave,
@@ -51,13 +63,19 @@ export function SettingsView({
   onCreateProfile,
   onUpdateProfile,
   onDeleteProfile,
+  onApplyNetworkProfile,
+  onUpdateNetworkProfile,
+  onRefreshState,
+  onNotify,
 }: SettingsViewProps) {
   const isTr = settings.language === 'tr';
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [newProfName, setNewProfName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [onceToken, setOnceToken] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const taskInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraft(settings);
@@ -98,6 +116,47 @@ export function SettingsView({
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
+
+  const handleImportTasks = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch('/api/tasks/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Task import failed.');
+      await onRefreshState();
+      onNotify(
+        isTr
+          ? `${data.imported} görev içe aktarıldı (${data.skipped} atlandı).`
+          : `Imported ${data.imported} tasks (${data.skipped} skipped).`
+      );
+    } catch (err) {
+      onNotify((err as Error).message, 'error');
+    } finally {
+      if (taskInputRef.current) taskInputRef.current.value = '';
+    }
+  };
+
+  const namingPreview = (() => {
+    const tpl = (draft.namingTemplate || '{original}').trim() || '{original}';
+    if (tpl === '{original}') return 'archive.zip';
+    const d = new Date();
+    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const out = tpl
+      .replaceAll('{original}', 'archive')
+      .replaceAll('{date}', dateStr)
+      .replaceAll('{category}', 'Archives')
+      .replaceAll('{prefix}', draft.namingPrefix || '')
+      .replaceAll('{suffix}', draft.namingSuffix || '')
+      .replaceAll('{ext}', 'zip');
+    return out.toLowerCase().endsWith('.zip') ? out : `${out}.zip`;
+  })();
 
   return (
     <div className="space-y-6">
@@ -185,6 +244,33 @@ export function SettingsView({
                   className="w-4 h-4 accent-blue-600"
                 />
                 {isTr ? 'Başlangıçta kesilen indirmeleri otomatik sürdür' : 'Auto-resume interrupted downloads on startup'}
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-[#C5CFDC] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.smartEngineEnabled}
+                  onChange={(e) => setDraft((d) => ({ ...d, smartEngineEnabled: e.target.checked }))}
+                  className="w-4 h-4 accent-blue-600"
+                />
+                {isTr ? 'MRZ Akıllı Motor (kural tabanlı bağlantı & disk optimizasyonu)' : 'Enable MRZ Smart Engine (rule-based connection & disk optimization)'}
+              </label>
+              <label className="block text-xs max-w-xs pt-2">
+                <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">
+                  {isTr ? 'Çalışma Modu' : 'Operating Mode'}
+                </span>
+                <select
+                  value={draft.appMode}
+                  onChange={(e) => {
+                    const next = e.target.value as AppMode;
+                    setDraft((d) => ({ ...d, appMode: next }));
+                    void onSave({ appMode: next });
+                  }}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]"
+                >
+                  <option value="basic">{t.modes.basic}</option>
+                  <option value="advanced">{t.modes.advanced}</option>
+                  <option value="expert">{t.modes.expert}</option>
+                </select>
               </label>
             </div>
           )}
@@ -308,24 +394,66 @@ export function SettingsView({
           )}
 
           {activeTab === 'speed' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <label className="block">
-                <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'Bant genişliği profili' : 'Bandwidth profile'}</span>
-                <select value={draft.bandwidthProfile} onChange={(e) => setDraft((d) => ({ ...d, bandwidthProfile: e.target.value as BandwidthProfileId }))} className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]">
-                  <option value="unrestricted">{isTr ? 'Sınırsız' : 'Unrestricted'}</option>
-                  <option value="gaming">{isTr ? 'Oyun (512 KB/sn)' : 'Gaming (512 KB/s)'}</option>
-                  <option value="streaming">{isTr ? 'Akış (2 MB/sn)' : 'Streaming (2 MB/s)'}</option>
-                  <option value="custom">{isTr ? 'Özel' : 'Custom'}</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'Genel sınır (KB/sn, 0=∞)' : 'Global limit (KB/s, 0=∞)'}</span>
-                <input type="number" min={0} step={64} value={draft.globalSpeedLimitKbps} onChange={(e) => setDraft((d) => ({ ...d, globalSpeedLimitKbps: Math.max(0, Number(e.target.value) || 0) }))} className="w-full px-3 py-2 font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
-              </label>
-              <label className="block">
-                <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'İndirme başına (KB/sn)' : 'Per-download (KB/s)'}</span>
-                <input type="number" min={0} step={64} value={draft.perDownloadSpeedLimitKbps} onChange={(e) => setDraft((d) => ({ ...d, perDownloadSpeedLimitKbps: Math.max(0, Number(e.target.value) || 0) }))} className="w-full px-3 py-2 font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
-              </label>
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <label className="block">
+                  <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'Bant genişliği profili' : 'Bandwidth profile'}</span>
+                  <select value={draft.bandwidthProfile} onChange={(e) => setDraft((d) => ({ ...d, bandwidthProfile: e.target.value as BandwidthProfileId }))} className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]">
+                    <option value="unrestricted">{isTr ? 'Sınırsız' : 'Unrestricted'}</option>
+                    <option value="gaming">{isTr ? 'Oyun (512 KB/sn)' : 'Gaming (512 KB/s)'}</option>
+                    <option value="streaming">{isTr ? 'Akış (2 MB/sn)' : 'Streaming (2 MB/s)'}</option>
+                    <option value="custom">{isTr ? 'Özel' : 'Custom'}</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'Genel sınır (KB/sn, 0=∞)' : 'Global limit (KB/s, 0=∞)'}</span>
+                  <input type="number" min={0} step={64} value={draft.globalSpeedLimitKbps} onChange={(e) => setDraft((d) => ({ ...d, globalSpeedLimitKbps: Math.max(0, Number(e.target.value) || 0) }))} className="w-full px-3 py-2 font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
+                </label>
+                <label className="block">
+                  <span className="text-slate-500 dark:text-[#8B98A9] block mb-1.5">{isTr ? 'İndirme başına (KB/sn)' : 'Per-download (KB/s)'}</span>
+                  <input type="number" min={0} step={64} value={draft.perDownloadSpeedLimitKbps} onChange={(e) => setDraft((d) => ({ ...d, perDownloadSpeedLimitKbps: Math.max(0, Number(e.target.value) || 0) }))} className="w-full px-3 py-2 font-mono tabular-nums bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
+                </label>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-[#222B38] space-y-3">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-[#EEF2F6]">
+                  {isTr ? 'Akıllı Ağ Profilleri (Manuel)' : 'Smart Network Profiles (Manual)'}
+                </h4>
+                <div className="divide-y divide-slate-200 dark:divide-[#222B38]">
+                  {networkProfiles.map((np) => (
+                    <div key={np.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div>
+                        <div className="font-medium text-slate-900 dark:text-[#EEF2F6]">{np.name}</div>
+                        <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                          {np.maxSpeedKbps === 0 ? 'Unlimited' : `${np.maxSpeedKbps} KB/s`} · {np.maxSimultaneous} tasks · {np.maxConnections} conn
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono tabular-nums">
+                        <input
+                          type="number"
+                          min={0}
+                          step={128}
+                          defaultValue={np.maxSpeedKbps}
+                          onBlur={(e) => void onUpdateNetworkProfile(np.id, { maxSpeedKbps: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-20 px-2 py-1 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded text-slate-900 dark:text-[#EEF2F6]"
+                          title="Max KB/s"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void onApplyNetworkProfile(np.id)}
+                          className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
+                            settings.activeNetworkProfileId === np.id
+                              ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                              : 'text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-[#222B38] hover:bg-slate-100 dark:hover:bg-[#1A222E]'
+                          }`}
+                        >
+                          {settings.activeNetworkProfileId === np.id ? (isTr ? 'Aktif' : 'Active') : t.actions.apply}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -342,7 +470,7 @@ export function SettingsView({
           )}
 
           {activeTab === 'files' && (
-            <div className="space-y-3 text-sm">
+            <div className="space-y-4 text-sm">
               <label className="flex items-center gap-2 text-slate-700 dark:text-[#C5CFDC] cursor-pointer">
                 <input type="checkbox" checked={draft.autoOrganizeByCategory} onChange={(e) => setDraft((d) => ({ ...d, autoOrganizeByCategory: e.target.checked }))} className="w-4 h-4 accent-blue-600" />
                 {isTr ? 'Dosyaları kategori klasörlerine otomatik ayır' : 'Sort files automatically into category folders'}
@@ -351,6 +479,45 @@ export function SettingsView({
                 <input type="checkbox" checked={draft.cleanupTempOnCancel} onChange={(e) => setDraft((d) => ({ ...d, cleanupTempOnCancel: e.target.checked }))} className="w-4 h-4 accent-blue-600" />
                 {isTr ? 'İptal edildiğinde geçici parça dosyalarını sil' : 'Delete temporary segment files when cancelled'}
               </label>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-[#222B38] space-y-3 text-xs">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-[#EEF2F6]">
+                  {isTr ? 'Dosya Adlandırma Şablonu' : 'File Naming Template'}
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block sm:col-span-3">
+                    <span className="text-slate-500 dark:text-[#8B98A9] block mb-1">
+                      {'{original} {date} {category} {prefix} {suffix} {ext}'}
+                    </span>
+                    <input
+                      type="text"
+                      value={draft.namingTemplate}
+                      onChange={(e) => setDraft((d) => ({ ...d, namingTemplate: e.target.value }))}
+                      className="w-full px-3 py-2 font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-500 dark:text-[#8B98A9] block mb-1">{isTr ? 'Ön ek' : 'Prefix'}</span>
+                    <input type="text" value={draft.namingPrefix} onChange={(e) => setDraft((d) => ({ ...d, namingPrefix: e.target.value }))} className="w-full px-3 py-1.5 font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-500 dark:text-[#8B98A9] block mb-1">{isTr ? 'Son ek' : 'Suffix'}</span>
+                    <input type="text" value={draft.namingSuffix} onChange={(e) => setDraft((d) => ({ ...d, namingSuffix: e.target.value }))} className="w-full px-3 py-1.5 font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]" />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-500 dark:text-[#8B98A9] block mb-1">{isTr ? 'İndirme Sonrası' : 'Post-Download Action'}</span>
+                    <select value={draft.postDownloadAction} onChange={(e) => setDraft((d) => ({ ...d, postDownloadAction: e.target.value as PostDownloadAction }))} className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]">
+                      <option value="none">{isTr ? 'Hiçbiri' : 'None'}</option>
+                      <option value="notify">{isTr ? 'Bildir' : 'Notify'}</option>
+                      <option value="verify_and_notify">{isTr ? 'Doğrula ve Bildir' : 'Verify & Notify'}</option>
+                      <option value="move_category">{isTr ? 'Kategoriye Taşı' : 'Move to Category'}</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-[#8B98A9]">
+                  {isTr ? 'Önizleme' : 'Preview'}: <span className="text-slate-800 dark:text-[#C5CFDC]">{namingPreview}</span>
+                </div>
+              </div>
             </div>
           )}
 
@@ -434,21 +601,111 @@ export function SettingsView({
           )}
 
           {activeTab === 'advanced' && (
-            <div className="space-y-4 text-xs text-slate-600 dark:text-[#98A6B8] leading-relaxed">
+            <div className="space-y-5 text-xs text-slate-600 dark:text-[#98A6B8] leading-relaxed">
               <div className="font-mono tabular-nums space-y-1">
-                <div>Version: {runtimeInfo.version} · License: MIT OR Apache-2.0</div>
+                <div>MRZ Download Manager v{runtimeInfo.version} · License: MIT OR Apache-2.0</div>
                 <div>Engine: {runtimeInfo.engine}</div>
                 <div>Environment: {runtimeInfo.platform}</div>
                 <div>Portable marker detected: {runtimeInfo.portableModeActive ? 'Yes (portable.marker)' : 'No (standard mode)'}</div>
               </div>
-              <div className="pt-3 border-t border-slate-200 dark:border-[#222B38] space-y-1.5">
+
+              {/* JSON Task Import / Export */}
+              <div className="pt-4 border-t border-slate-200 dark:border-[#222B38] space-y-2">
+                <div className="font-semibold text-slate-900 dark:text-[#EEF2F6]">
+                  {isTr ? 'Görev Listesi Dışa / İçe Aktarma (JSON)' : 'Task List Export / Import (JSON)'}
+                </div>
+                <p>
+                  {isTr
+                    ? 'Kimlik bilgileri, çerezler ve token\'lar güvenlik nedeniyle varsayılan olarak hariç tutulur.'
+                    : 'Credentials, cookies, and auth tokens are stripped from exported JSON tasks by default.'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a href="/api/tasks/export" download="mrz-tasks.json" className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#C5CFDC] border border-slate-200 dark:border-[#222B38] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg">
+                    <Download className="w-3.5 h-3.5" />
+                    {isTr ? 'Görevleri Dışa Aktar' : 'Export Tasks JSON'}
+                  </a>
+                  <button type="button" onClick={() => taskInputRef.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#C5CFDC] border border-slate-200 dark:border-[#222B38] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg">
+                    <Upload className="w-3.5 h-3.5" />
+                    {isTr ? 'Görevleri İçe Aktar' : 'Import Tasks JSON'}
+                  </button>
+                  <input ref={taskInputRef} type="file" accept=".json,application/json" onChange={(e) => void handleImportTasks(e)} className="hidden" />
+                </div>
+              </div>
+
+              {/* Local Control API */}
+              <div className="pt-4 border-t border-slate-200 dark:border-[#222B38] space-y-3">
+                <div className="font-semibold text-slate-900 dark:text-[#EEF2F6]">
+                  {isTr ? 'Yerel Kontrol API (Varsayılan Olarak Kapalı · Yalnızca Localhost)' : 'Local Control API (Disabled by Default · Localhost Only)'}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch('/api/local-api/configure', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: !localApi.enabled }),
+                      });
+                      await onRefreshState();
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg ${localApi.enabled ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300' : 'text-slate-700 dark:text-[#C5CFDC] border border-slate-200 dark:border-[#222B38]'}`}
+                  >
+                    {localApi.enabled ? (isTr ? 'API Etkin' : 'API Enabled') : (isTr ? 'API Devre Dışı' : 'API Disabled')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch('/api/local-api/rotate-token', { method: 'POST' });
+                      const data = await res.json();
+                      if (data.token) setOnceToken(data.token);
+                      await onRefreshState();
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-[#222B38] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {isTr ? 'Token Oluştur / Yenile' : 'Generate / Rotate Token'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch('/api/local-api/revoke', { method: 'POST' });
+                      setOnceToken(null);
+                      await onRefreshState();
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 border border-slate-200 dark:border-[#222B38] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg"
+                  >
+                    <ShieldOff className="w-3.5 h-3.5" />
+                    {isTr ? 'İptal Et' : 'Revoke'}
+                  </button>
+                </div>
+                {onceToken && (
+                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg font-mono text-[11px] break-all text-amber-800 dark:text-amber-200">
+                    {isTr ? 'Bu token yalnızca bir kez gösterilir:' : 'Copy now — shown once (only SHA-256 hash is stored):'} {onceToken}
+                  </div>
+                )}
+                <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                  Endpoints: /api/local-control/v1/status · /api/local-control/v1/downloads · Rate limit: {localApi.rateLimitPerMin}/min · Token: {localApi.hasToken ? 'Set' : 'None'}
+                </div>
+                {localApi.accessLogs.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto border border-slate-200 dark:border-[#222B38] rounded-lg divide-y divide-slate-200 dark:divide-[#222B38] font-mono text-[11px]">
+                    {localApi.accessLogs.slice(0, 8).map((log) => (
+                      <div key={log.id} className="px-2.5 py-1 flex items-center justify-between gap-2">
+                        <span>{log.method} {log.path}</span>
+                        <span>HTTP {log.statusCode} · {log.ip}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-[#222B38] space-y-1.5">
                 <div className="font-semibold text-slate-900 dark:text-[#EEF2F6]">
                   {isTr ? 'Windows Taşınabilir Mod (Portable Mode)' : 'Windows Portable Mode'}
                 </div>
                 <p>
                   {isTr
-                    ? 'Uygulama klasörüne boş bir portable.marker dosyası eklendiğinde tüm SQLite verileri ve ayarlar kayıt defteri (registry) kullanılmadan ./data/ klasöründe saklanır. Sınırlama: Windows dosya ilişkilendirmeleri ve sistem geneli Native Messaging kaydı manuel yapılır.'
-                    : 'Placing an empty portable.marker file beside the Windows executable stores all SQLite state and settings inside ./data/ with no registry writes. Limitation: OS file associations and system-wide Native Messaging registration must be configured manually.'}
+                    ? 'Uygulama klasörüne boş bir portable.marker dosyası eklendiğinde tüm SQLite verileri ve ayarlar kayıt defteri (registry) kullanılmadan ./data/ klasöründe saklanır.'
+                    : 'Placing an empty portable.marker file beside the Windows executable stores all SQLite state and settings inside ./data/ with no registry writes.'}
                 </p>
               </div>
             </div>

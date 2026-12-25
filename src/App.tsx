@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Download,
+  Wand2,
   Layers,
   Clock,
   Folder,
@@ -23,11 +24,14 @@ import {
   AlignJustify,
 } from 'lucide-react';
 import type {
+  AppMode,
   AppSettings,
   CategoryRule,
   DashboardSnapshot,
+  DownloadItem,
   DownloadProfile,
   NavSection,
+  NetworkProfile,
   QueueProfile,
   TestScenarioInfo,
 } from './types';
@@ -36,6 +40,8 @@ import { formatBytes, formatEta, formatSpeed, looksLikeDownloadableUrl } from '.
 import { SpeedChart } from './components/SpeedChart';
 import { DownloadRow } from './components/DownloadRow';
 import { AddDownloadModal } from './components/AddDownloadModal';
+import { SmartToolsView } from './components/SmartToolsView';
+import { DownloadDetailsDrawer } from './components/DownloadDetailsDrawer';
 import { QueueView } from './components/QueueView';
 import { ScheduledView } from './components/ScheduledView';
 import { CategoriesView } from './components/CategoriesView';
@@ -49,6 +55,7 @@ const DEFAULT_SNAPSHOT: DashboardSnapshot = {
   downloads: [],
   queues: [],
   profiles: [],
+  networkProfiles: [],
   categoryRules: [],
   verifications: [],
   plugins: [],
@@ -94,6 +101,28 @@ const DEFAULT_SNAPSHOT: DashboardSnapshot = {
     excludedDomains: [],
     portableModePreference: false,
     privacyBlockTelemetry: true,
+    appMode: 'advanced',
+    namingTemplate: '{original}',
+    namingPrefix: '',
+    namingSuffix: '',
+    postDownloadAction: 'verify_and_notify',
+    activeNetworkProfileId: 'ethernet',
+    smartEngineEnabled: true,
+  },
+  diskSpace: {
+    availableBytes: 0,
+    totalBytes: 0,
+    usedBytes: 0,
+    usedPercent: 0,
+    lowSpaceWarning: false,
+    path: './data',
+  },
+  localApi: {
+    enabled: false,
+    localhostOnly: true,
+    rateLimitPerMin: 60,
+    hasToken: false,
+    accessLogs: [],
   },
   metrics: {
     currentSpeedBps: 0,
@@ -108,8 +137,8 @@ const DEFAULT_SNAPSHOT: DashboardSnapshot = {
   },
   speedHistory: [],
   runtimeInfo: {
-    version: '0.2.0',
-    engine: 'MRZ Native HTTP Range Engine',
+    version: '0.3.0',
+    engine: 'MRZ Smart HTTP Range Engine',
     platform: 'Preview',
     storageDir: './data',
     portableModeActive: false,
@@ -130,9 +159,17 @@ export default function App() {
   const [toast, setToast] = useState<{ message: string; kind: 'info' | 'error' } | null>(null);
   const [clipboardCandidate, setClipboardCandidate] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [sortBy, setSortBy] = useState<'date' | 'name' | 'size' | 'status' | 'category'>('date');
+  const [detailsItemId, setDetailsItemId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const appMode: AppMode = snapshot.settings.appMode || 'advanced';
   const lang = snapshot.settings.language;
   const t = useMemo(() => getTranslations(lang), [lang]);
+  const detailsItem: DownloadItem | null = useMemo(
+    () => (detailsItemId ? snapshot.downloads.find((d) => d.id === detailsItemId) || null : null),
+    [detailsItemId, snapshot.downloads]
+  );
 
   const showToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     setToast({ message, kind });
@@ -194,6 +231,26 @@ export default function App() {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [snapshot.settings.clipboardMonitoring]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (!isTyping && e.key.toLowerCase() === 'n' && !modalOpen && !detailsItemId) {
+        e.preventDefault();
+        setModalInitialUrl('');
+        setModalOpen(true);
+      } else if (e.key === 'Escape') {
+        setModalOpen(false);
+        setDetailsItemId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, detailsItemId]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -346,6 +403,21 @@ export default function App() {
     await fetchState();
   };
 
+  const applyNetworkProfile = async (id: string) => {
+    await fetch(`/api/network-profiles/${encodeURIComponent(id)}/apply`, { method: 'POST' });
+    await fetchState();
+    showToast(lang === 'tr' ? 'Ağ profili uygulandı.' : 'Network profile applied.');
+  };
+
+  const updateNetworkProfile = async (id: string, partial: Partial<NetworkProfile>) => {
+    await fetch(`/api/network-profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(partial),
+    });
+    await fetchState();
+  };
+
   const createCategoryRule = async (input: { category: string; folderName: string; extensions: string[] }) => {
     await fetch('/api/categories', {
       method: 'POST',
@@ -386,7 +458,7 @@ export default function App() {
 
   const filteredDownloads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return snapshot.downloads.filter((item) => {
+    const list = snapshot.downloads.filter((item) => {
       if (statusFilter === 'active' && !['Downloading', 'Connecting', 'Recovering', 'Verifying', 'Pending'].includes(item.status)) return false;
       if (statusFilter === 'completed' && item.status !== 'Completed') return false;
       if (statusFilter === 'paused' && !['Paused', 'Interrupted'].includes(item.status)) return false;
@@ -395,20 +467,31 @@ export default function App() {
       if (q && !item.filename.toLowerCase().includes(q) && !item.sourceDomain.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [snapshot.downloads, statusFilter, searchQuery, categoryFilter]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name') return a.filename.localeCompare(b.filename);
+      if (sortBy === 'size') return (b.totalBytes ?? b.downloadedBytes) - (a.totalBytes ?? a.downloadedBytes);
+      if (sortBy === 'status') return a.status.localeCompare(b.status);
+      if (sortBy === 'category') return a.category.localeCompare(b.category);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [snapshot.downloads, statusFilter, searchQuery, categoryFilter, sortBy]);
 
-  const navItems: { id: NavSection; label: string; Icon: typeof LayoutDashboard; count?: number }[] = [
+  const allNavItems: { id: NavSection; label: string; Icon: typeof LayoutDashboard; count?: number; minMode?: AppMode }[] = [
     { id: 'dashboard', label: t.nav.dashboard, Icon: LayoutDashboard },
     { id: 'downloads', label: t.nav.downloads, Icon: Download, count: snapshot.downloads.length },
-    { id: 'queues', label: t.nav.queues, Icon: Layers },
-    { id: 'scheduled', label: t.nav.scheduled, Icon: Clock },
+    { id: 'smart', label: t.nav.smart, Icon: Wand2, minMode: 'advanced' },
+    { id: 'queues', label: t.nav.queues, Icon: Layers, minMode: 'advanced' },
+    { id: 'scheduled', label: t.nav.scheduled, Icon: Clock, minMode: 'advanced' },
     { id: 'categories', label: t.nav.categories, Icon: Folder },
-    { id: 'stats', label: t.nav.stats, Icon: BarChart3 },
+    { id: 'stats', label: t.nav.stats, Icon: BarChart3, minMode: 'advanced' },
     { id: 'security', label: t.nav.security, Icon: ShieldCheck },
-    { id: 'browser', label: t.nav.browser, Icon: Globe },
-    { id: 'plugins', label: t.nav.plugins, Icon: Puzzle },
+    { id: 'browser', label: t.nav.browser, Icon: Globe, minMode: 'advanced' },
+    { id: 'plugins', label: t.nav.plugins, Icon: Puzzle, minMode: 'expert' },
     { id: 'settings', label: t.nav.settings, Icon: Settings },
   ];
+
+  const modeRank: Record<AppMode, number> = { basic: 0, advanced: 1, expert: 2 };
+  const navItems = allNavItems.filter((item) => !item.minMode || modeRank[appMode] >= modeRank[item.minMode]);
 
   const networkLabel =
     snapshot.metrics.networkStatus === 'online'
@@ -502,16 +585,33 @@ export default function App() {
             <div className="relative max-w-md w-full hidden sm:block">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.toolbar.searchPlaceholder}
+                placeholder={`${t.toolbar.searchPlaceholder} (Ctrl+K)`}
                 className="w-full pl-9 pr-3 py-1.5 text-sm bg-slate-100 dark:bg-[#0B0F14] border border-transparent focus:border-blue-500 rounded-lg text-slate-900 dark:text-[#EEF2F6] focus:outline-none"
               />
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden md:inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-[#151C26] rounded-lg">
+              {(['basic', 'advanced', 'expert'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => void saveSettings({ appMode: m })}
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap transition-colors ${
+                    appMode === m
+                      ? 'bg-white dark:bg-[#222B38] text-slate-900 dark:text-[#EEF2F6]'
+                      : 'text-slate-500 dark:text-[#8B98A9] hover:text-slate-900 dark:hover:text-[#EEF2F6]'
+                  }`}
+                >
+                  {t.modes[m]}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => void saveSettings({ language: lang === 'en' ? 'tr' : 'en' })}
@@ -570,7 +670,7 @@ export default function App() {
 
           {activeNav === 'dashboard' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-7 gap-3">
                 {[
                   { label: t.dashboard.currentSpeed, value: formatSpeed(snapshot.metrics.currentSpeedBps) },
                   { label: t.dashboard.totalDownloaded, value: formatBytes(snapshot.metrics.totalDownloadedBytes) },
@@ -578,10 +678,15 @@ export default function App() {
                   { label: t.dashboard.completedDownloads, value: String(snapshot.metrics.completedDownloads) },
                   { label: t.dashboard.remainingTime, value: formatEta(snapshot.metrics.estimatedRemainingSeconds) },
                   { label: t.dashboard.networkStatus, value: networkLabel },
+                  {
+                    label: t.dashboard.diskSpace,
+                    value: snapshot.diskSpace.availableBytes > 0 ? formatBytes(snapshot.diskSpace.availableBytes) : '—',
+                    warn: snapshot.diskSpace.lowSpaceWarning,
+                  },
                 ].map((metric) => (
-                  <div key={metric.label} className="p-4 bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-xl">
-                    <div className="text-xs text-slate-500 dark:text-[#8B98A9]">{metric.label}</div>
-                    <div className="mt-1.5 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-[#EEF2F6] truncate">{metric.value}</div>
+                  <div key={metric.label} className={`p-3.5 bg-white dark:bg-[#11161E] border rounded-xl ${metric.warn ? 'border-amber-400 dark:border-amber-600' : 'border-slate-200 dark:border-[#222B38]'}`}>
+                    <div className="text-[11px] text-slate-500 dark:text-[#8B98A9] truncate">{metric.label}</div>
+                    <div className={`mt-1 text-base font-semibold font-mono tabular-nums truncate ${metric.warn ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-[#EEF2F6]'}`}>{metric.value}</div>
                   </div>
                 ))}
               </div>
@@ -629,7 +734,7 @@ export default function App() {
                 ) : (
                   <div className="space-y-2.5">
                     {snapshot.downloads.slice(0, 6).map((item) => (
-                      <DownloadRow key={item.id} item={item} compact={compactView} language={lang} t={t} onPause={(id) => void pauseDownload(id)} onResume={(id, fresh) => void resumeDownload(id, fresh)} onCancel={(id) => void cancelDownload(id)} onRemove={(id) => void removeDownload(id)} onVerify={(id) => void verifyDownload(id)} onRefreshUrl={refreshDownloadUrl} />
+                      <DownloadRow key={item.id} item={item} compact={compactView} language={lang} t={t} onPause={(id) => void pauseDownload(id)} onResume={(id, fresh) => void resumeDownload(id, fresh)} onCancel={(id) => void cancelDownload(id)} onRemove={(id) => void removeDownload(id)} onVerify={(id) => void verifyDownload(id)} onRefreshUrl={refreshDownloadUrl} onViewDetails={(it) => setDetailsItemId(it.id)} />
                     ))}
                   </div>
                 )}
@@ -684,6 +789,13 @@ export default function App() {
                       <option key={rule.id} value={rule.category}>{localizeCategory(rule.category, lang)}</option>
                     ))}
                   </select>
+                  <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="px-3 py-1.5 text-xs bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]">
+                    <option value="date">{lang === 'tr' ? 'Tarihe göre' : 'Sort: Date'}</option>
+                    <option value="name">{lang === 'tr' ? 'Ada göre' : 'Sort: Name'}</option>
+                    <option value="size">{lang === 'tr' ? 'Boyuta göre' : 'Sort: Size'}</option>
+                    <option value="status">{lang === 'tr' ? 'Duruma göre' : 'Sort: Status'}</option>
+                    <option value="category">{lang === 'tr' ? 'Kategoriye göre' : 'Sort: Category'}</option>
+                  </select>
                 </div>
               </div>
 
@@ -694,11 +806,15 @@ export default function App() {
               ) : (
                 <div className="space-y-2.5">
                   {filteredDownloads.map((item) => (
-                    <DownloadRow key={item.id} item={item} compact={compactView} language={lang} t={t} onPause={(id) => void pauseDownload(id)} onResume={(id, fresh) => void resumeDownload(id, fresh)} onCancel={(id) => void cancelDownload(id)} onRemove={(id) => void removeDownload(id)} onVerify={(id) => void verifyDownload(id)} onRefreshUrl={refreshDownloadUrl} />
+                    <DownloadRow key={item.id} item={item} compact={compactView} language={lang} t={t} onPause={(id) => void pauseDownload(id)} onResume={(id, fresh) => void resumeDownload(id, fresh)} onCancel={(id) => void cancelDownload(id)} onRemove={(id) => void removeDownload(id)} onVerify={(id) => void verifyDownload(id)} onRefreshUrl={refreshDownloadUrl} onViewDetails={(it) => setDetailsItemId(it.id)} />
                   ))}
                 </div>
               )}
             </div>
+          )}
+
+          {activeNav === 'smart' && (
+            <SmartToolsView queues={snapshot.queues} language={lang} onRefreshState={fetchState} onNotify={showToast} />
           )}
 
           {activeNav === 'queues' && (
@@ -730,7 +846,23 @@ export default function App() {
           )}
 
           {activeNav === 'settings' && (
-            <SettingsView settings={snapshot.settings} profiles={snapshot.profiles} runtimeInfo={snapshot.runtimeInfo} t={t} onSave={saveSettings} onImportSettings={importSettings} onCreateProfile={createProfile} onUpdateProfile={updateProfile} onDeleteProfile={deleteProfile} />
+            <SettingsView
+              settings={snapshot.settings}
+              profiles={snapshot.profiles}
+              networkProfiles={snapshot.networkProfiles}
+              localApi={snapshot.localApi}
+              runtimeInfo={snapshot.runtimeInfo}
+              t={t}
+              onSave={saveSettings}
+              onImportSettings={importSettings}
+              onCreateProfile={createProfile}
+              onUpdateProfile={updateProfile}
+              onDeleteProfile={deleteProfile}
+              onApplyNetworkProfile={applyNetworkProfile}
+              onUpdateNetworkProfile={updateNetworkProfile}
+              onRefreshState={fetchState}
+              onNotify={showToast}
+            />
           )}
         </main>
       </div>
@@ -760,6 +892,16 @@ export default function App() {
         t={t}
         onClose={() => setModalOpen(false)}
         onSubmit={addDownload}
+      />
+
+      <DownloadDetailsDrawer
+        item={detailsItem}
+        appMode={appMode}
+        language={lang}
+        t={t}
+        onClose={() => setDetailsItemId(null)}
+        onRefreshState={fetchState}
+        onNotify={showToast}
       />
     </div>
   );

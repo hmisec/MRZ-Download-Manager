@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Loader2,
   Layers,
+  Info,
 } from 'lucide-react';
 import type { DownloadItem } from '../types';
 import { localizeCategory, type Translations } from '../i18n';
@@ -32,6 +33,7 @@ interface DownloadRowProps {
   onRemove: (id: string) => void;
   onVerify: (id: string) => void;
   onRefreshUrl: (id: string, url: string) => Promise<void>;
+  onViewDetails?: (item: DownloadItem) => void;
 }
 
 export function DownloadRow({
@@ -45,6 +47,7 @@ export function DownloadRow({
   onRemove,
   onVerify,
   onRefreshUrl,
+  onViewDetails,
 }: DownloadRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [showRefresh, setShowRefresh] = useState(false);
@@ -198,6 +201,12 @@ export function DownloadRow({
               {(isRunning || item.status === 'Paused' || item.status === 'Interrupted' || item.status === 'Pending') && (
                 <button type="button" onClick={() => onCancel(item.id)} className="p-2 text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.cancel}>
                   <X className="w-4 h-4" />
+                </button>
+              )}
+
+              {onViewDetails && (
+                <button type="button" onClick={() => onViewDetails(item)} className="p-2 text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={language === 'tr' ? 'Detayları Görüntüle' : 'View Details'}>
+                  <Info className="w-4 h-4" />
                 </button>
               )}
 
