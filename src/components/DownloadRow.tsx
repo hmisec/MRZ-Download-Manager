@@ -18,12 +18,13 @@ import {
   Layers,
 } from 'lucide-react';
 import type { DownloadItem } from '../types';
-import type { Translations } from '../i18n';
+import { localizeCategory, type Translations } from '../i18n';
 import { formatBytes, formatEta, formatSpeed } from '../utils/format';
 
 interface DownloadRowProps {
   item: DownloadItem;
   compact: boolean;
+  language: 'en' | 'tr';
   t: Translations;
   onPause: (id: string) => void;
   onResume: (id: string, restartFresh?: boolean) => void;
@@ -36,6 +37,7 @@ interface DownloadRowProps {
 export function DownloadRow({
   item,
   compact,
+  language,
   t,
   onPause,
   onResume,
@@ -102,17 +104,13 @@ export function DownloadRow({
     <div className="bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-xl transition-colors hover:border-slate-300 dark:hover:border-[#303C4E]">
       <div className={compact ? 'px-4 py-2.5' : 'px-5 py-4'}>
         <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          {/* Primary file identity */}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-sm font-medium text-slate-900 dark:text-[#EEF2F6] truncate">
                 {item.filename}
               </span>
-              {item.isExecutableWarning && (
-                <AlertTriangle
-                  className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                  aria-label="Executable file warning"
-                />
+              {(item.isExecutableWarning || item.mimeMismatchWarning) && (
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-label="Security warning" />
               )}
             </div>
 
@@ -126,7 +124,7 @@ export function DownloadRow({
               <span aria-hidden="true">·</span>
               <span>{item.sourceDomain}</span>
               <span aria-hidden="true">·</span>
-              <span>{t.categories[item.category]}</span>
+              <span>{localizeCategory(item.category, language)}</span>
               {item.supportsRange === false && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -142,7 +140,7 @@ export function DownloadRow({
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : item.verificationStatus === 'mismatch'
                           ? 'text-red-600 dark:text-red-400'
-                          : 'text-slate-600 dark:text-[#98A6B8]'
+                          : 'text-amber-600 dark:text-amber-400'
                     }
                   >
                     {t.verification[item.verificationStatus]}
@@ -152,7 +150,6 @@ export function DownloadRow({
             </div>
           </div>
 
-          {/* Numeric telemetry */}
           <div className="flex items-center gap-5 shrink-0 font-mono tabular-nums text-xs">
             <div className="text-right min-w-[78px]">
               <div className="text-slate-900 dark:text-[#EEF2F6] font-medium">
@@ -165,48 +162,23 @@ export function DownloadRow({
               )}
             </div>
 
-            {/* Action buttons */}
             <div className="flex items-center gap-1">
               {isRunning ? (
-                <button
-                  type="button"
-                  onClick={() => onPause(item.id)}
-                  className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-amber-600 dark:hover:text-amber-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                  title={t.actions.pause}
-                  aria-label={t.actions.pause}
-                >
+                <button type="button" onClick={() => onPause(item.id)} className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.pause}>
                   <Pause className="w-4 h-4" />
                 </button>
               ) : item.status === 'Paused' || item.status === 'Interrupted' || item.status === 'Pending' ? (
-                <button
-                  type="button"
-                  onClick={() => onResume(item.id, false)}
-                  className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                  title={t.actions.resume}
-                  aria-label={t.actions.resume}
-                >
+                <button type="button" onClick={() => onResume(item.id, false)} className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.resume}>
                   <Play className="w-4 h-4" />
                 </button>
               ) : null}
 
               {item.status === 'Failed' && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => onResume(item.id, true)}
-                    className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                    title={t.actions.restartFresh}
-                    aria-label={t.actions.restartFresh}
-                  >
+                  <button type="button" onClick={() => onResume(item.id, true)} className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.restartFresh}>
                     <RotateCcw className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRefresh((v) => !v)}
-                    className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                    title={t.actions.refreshLink}
-                    aria-label={t.actions.refreshLink}
-                  >
+                  <button type="button" onClick={() => setShowRefresh((v) => !v)} className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.refreshLink}>
                     <RefreshCw className="w-4 h-4" />
                   </button>
                 </>
@@ -214,59 +186,29 @@ export function DownloadRow({
 
               {item.status === 'Completed' && (
                 <>
-                  <a
-                    href={`/api/downloads/${encodeURIComponent(item.id)}/file`}
-                    download={item.filename}
-                    className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                    title={t.actions.saveFile}
-                    aria-label={t.actions.saveFile}
-                  >
+                  <a href={`/api/downloads/${encodeURIComponent(item.id)}/file`} download={item.filename} className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.saveFile}>
                     <Download className="w-4 h-4" />
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => onVerify(item.id)}
-                    className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                    title={t.actions.verify}
-                    aria-label={t.actions.verify}
-                  >
+                  <button type="button" onClick={() => onVerify(item.id)} className="p-2 text-slate-600 dark:text-[#98A6B8] hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.verify}>
                     <ShieldCheck className="w-4 h-4" />
                   </button>
                 </>
               )}
 
               {(isRunning || item.status === 'Paused' || item.status === 'Interrupted' || item.status === 'Pending') && (
-                <button
-                  type="button"
-                  onClick={() => onCancel(item.id)}
-                  className="p-2 text-slate-500 dark:text-[#7A889A] hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                  title={t.actions.cancel}
-                  aria-label={t.actions.cancel}
-                >
+                <button type="button" onClick={() => onCancel(item.id)} className="p-2 text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.cancel}>
                   <X className="w-4 h-4" />
                 </button>
               )}
 
               {item.segments.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setExpanded((v) => !v)}
-                  className="p-2 text-slate-500 dark:text-[#7A889A] hover:text-slate-900 dark:hover:text-[#EEF2F6] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                  title={expanded ? t.actions.hideDetails : t.actions.details}
-                  aria-label={t.actions.details}
-                >
+                <button type="button" onClick={() => setExpanded((v) => !v)} className="p-2 text-slate-500 hover:text-slate-900 dark:hover:text-[#EEF2F6] hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.details}>
                   {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </button>
               )}
 
               {!isRunning && (
-                <button
-                  type="button"
-                  onClick={() => onRemove(item.id)}
-                  className="p-2 text-slate-400 dark:text-[#64748B] hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg transition-colors"
-                  title={t.actions.remove}
-                  aria-label={t.actions.remove}
-                >
+                <button type="button" onClick={() => onRemove(item.id)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#1A222E] rounded-lg" title={t.actions.remove}>
                   <Trash2 className="w-4 h-4" />
                 </button>
               )}
@@ -274,22 +216,14 @@ export function DownloadRow({
           </div>
         </div>
 
-        {/* Progress track */}
         <div className="mt-2.5 h-1.5 w-full bg-slate-100 dark:bg-[#1A222E] rounded-full overflow-hidden">
-          <div
-            className={`h-full transition-[width] duration-200 ${statusMeta.bar}`}
-            style={{ width: `${progress}%` }}
-          />
+          <div className={`h-full transition-[width] duration-200 ${statusMeta.bar}`} style={{ width: `${progress}%` }} />
         </div>
 
-        {/* Honest error / recovery message */}
         {item.errorMessage && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400 leading-relaxed">
-            {item.errorMessage}
-          </p>
+          <p className="mt-2 text-xs text-red-600 dark:text-red-400 leading-relaxed">{item.errorMessage}</p>
         )}
 
-        {/* Refresh link inline form */}
         {showRefresh && (
           <form onSubmit={handleRefreshSubmit} className="mt-3 flex flex-col sm:flex-row gap-2">
             <input
@@ -299,20 +233,16 @@ export function DownloadRow({
               placeholder="https://example.com/refreshed-link.bin"
               className="flex-1 px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#222B38] rounded-lg text-slate-900 dark:text-[#EEF2F6]"
             />
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg whitespace-nowrap shrink-0"
-            >
+            <button type="submit" className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg whitespace-nowrap shrink-0">
               {t.actions.apply}
             </button>
           </form>
         )}
         {refreshError && <p className="mt-1 text-xs text-red-500">{refreshError}</p>}
 
-        {/* Expandable segment inspector */}
         {expanded && item.segments.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#222B38]">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#8B98A9] mb-2">
+          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#222B38] space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#8B98A9]">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-[#C5CFDC]">
                 <Layers className="w-3.5 h-3.5" />
                 HTTP Range Segments ({item.segments.length})
@@ -330,18 +260,20 @@ export function DownloadRow({
                       <span>{segPct}%</span>
                     </div>
                     <div className="h-1 bg-slate-100 dark:bg-[#1A222E] rounded-full overflow-hidden">
-                      <div
-                        className={`h-full ${seg.status === 'completed' ? 'bg-emerald-500' : seg.status === 'active' ? 'bg-blue-500' : 'bg-amber-500'}`}
-                        style={{ width: `${segPct}%` }}
-                      />
+                      <div className={`h-full ${seg.status === 'completed' ? 'bg-emerald-500' : seg.status === 'active' ? 'bg-blue-500' : 'bg-amber-500'}`} style={{ width: `${segPct}%` }} />
                     </div>
                   </div>
                 );
               })}
             </div>
             {item.actualSha256 && (
-              <div className="mt-2.5 text-[11px] font-mono text-slate-500 dark:text-[#8B98A9] break-all">
+              <div className="text-[11px] font-mono text-slate-500 dark:text-[#8B98A9] break-all">
                 SHA-256: <span className="text-slate-700 dark:text-[#C5CFDC]">{item.actualSha256}</span>
+              </div>
+            )}
+            {item.actualSha512 && (
+              <div className="text-[11px] font-mono text-slate-500 dark:text-[#7A889A] break-all">
+                SHA-512: <span>{item.actualSha512}</span>
               </div>
             )}
           </div>

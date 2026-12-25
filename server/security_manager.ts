@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import path from 'node:path';
-import type { DownloadCategory } from './types.ts';
+import type { CategoryRule, DownloadCategory } from './types.ts';
 
 const INTERNAL_TEST_SCENARIOS = new Set([
   'range-archive',
@@ -23,6 +23,8 @@ const WINDOWS_RESERVED_NAMES = new Set([
   'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
   'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
 ]);
+
+const APPROVED_NATIVE_COMMANDS = new Set(['add_download', 'ping', 'get_status']);
 
 export function isInternalTestUrl(rawUrl: string): boolean {
   try {
@@ -53,7 +55,6 @@ export function isPrivateOrBlockedIp(ip: string): boolean {
       return true;
     }
     const [a, b] = parts;
-    // Loopback, private, link-local, metadata, unspecified, CGNAT, multicast
     if (a === 0 || a === 10 || a === 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
@@ -66,10 +67,9 @@ export function isPrivateOrBlockedIp(ip: string): boolean {
   if (version === 6) {
     const normalized = ip.toLowerCase();
     if (normalized === '::' || normalized === '::1') return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA
-    if (normalized.startsWith('fe80:')) return true; // Link-local
-    if (normalized.startsWith('ff')) return true; // Multicast
-    // IPv4-mapped IPv6 address (::ffff:127.0.0.1)
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+    if (normalized.startsWith('fe80:')) return true;
+    if (normalized.startsWith('ff')) return true;
     if (normalized.startsWith('::ffff:')) {
       const mappedV4 = normalized.slice(7);
       if (net.isIP(mappedV4) === 4) {
@@ -149,7 +149,6 @@ export async function validateDownloadUrl(rawUrl: string): Promise<ValidatedUrlR
     };
   }
 
-  // Direct IP literal check
   const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   if (net.isIP(bareHost)) {
     if (isPrivateOrBlockedIp(bareHost)) {
@@ -165,7 +164,6 @@ export async function validateDownloadUrl(rawUrl: string): Promise<ValidatedUrlR
     return { valid: true, isInternalTest: false, scenario: null, normalizedUrl: parsed.toString(), hostname: host };
   }
 
-  // Resolve DNS to guard against private network targets / rebinding
   try {
     const records = await dns.lookup(bareHost, { all: true });
     if (!records.length) {
@@ -203,20 +201,12 @@ export async function validateDownloadUrl(rawUrl: string): Promise<ValidatedUrlR
   };
 }
 
-/**
- * Sanitizes filenames while preserving Turkish and Unicode letters/numbers.
- * Blocks path traversal, null bytes, control chars, and Windows reserved device names.
- */
 export function sanitizeFilename(rawName: string, fallback = 'download.bin'): string {
   if (!rawName) return fallback;
   let cleaned = rawName.replace(/\0/g, '').trim();
-  // Strip any path segments safely (both POSIX and Windows separators)
   cleaned = cleaned.replace(/^.*[\\/]/, '');
-  // Replace forbidden filesystem characters while preserving Unicode letters (including ğüşıöçĞÜŞİÖÇ)
   cleaned = cleaned.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_');
-  // Remove leading/trailing dots and spaces (Windows restriction)
   cleaned = cleaned.replace(/^[\s.]+|[\s.]+$/g, '');
-  // Collapse whitespace
   cleaned = cleaned.replace(/\s+/g, ' ');
 
   if (!cleaned || cleaned === '.' || cleaned === '..') {
@@ -240,7 +230,6 @@ export function sanitizeFilename(rawName: string, fallback = 'download.bin'): st
 
 export function extractFilenameFromDisposition(header: string | null): string | null {
   if (!header) return null;
-  // RFC 5987 filename*=UTF-8''...
   const starMatch = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
   if (starMatch?.[1]) {
     try {
@@ -264,7 +253,7 @@ export function extractFilenameFromUrl(rawUrl: string): string {
       return sanitizeFilename(decodeURIComponent(lastSeg));
     }
   } catch {
-    // Ignore parse error
+    // ignore
   }
   return 'download.bin';
 }
@@ -283,9 +272,26 @@ export function isExecutableFilename(filename: string): boolean {
   return EXECUTABLE_EXTENSIONS.has(ext);
 }
 
-export function detectCategoryFromFile(filename: string, mimeType: string): DownloadCategory {
+export function detectCategoryFromFile(
+  filename: string,
+  mimeType: string,
+  customRules?: CategoryRule[]
+): DownloadCategory {
   const ext = path.extname(filename).replace(/^\./, '').toLowerCase();
   const mime = (mimeType || '').toLowerCase();
+
+  // Check user-defined custom rules first
+  if (customRules && customRules.length > 0) {
+    for (const rule of customRules) {
+      if (!rule.enabled || rule.category === 'Other') continue;
+      if (ext && rule.extensions.some((e) => e.toLowerCase() === ext)) {
+        return rule.category;
+      }
+      if (mime && rule.mimePrefixes.some((p) => p && mime.startsWith(p.toLowerCase()))) {
+        return rule.category;
+      }
+    }
+  }
 
   if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'img'].includes(ext) || mime.includes('zip') || mime.includes('compressed') || mime.includes('tar')) {
     return 'Archives';
@@ -297,12 +303,12 @@ export function detectCategoryFromFile(filename: string, mimeType: string): Down
     return 'Music';
   }
   if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'bmp', 'ico', 'tiff'].includes(ext) || mime.startsWith('image/')) {
-    return 'Images';
+    return 'Pictures';
   }
   if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'json', 'xml', 'md'].includes(ext) || mime.includes('pdf') || mime.includes('document') || mime.startsWith('text/')) {
     return 'Documents';
   }
-  if (['exe', 'msi', 'apk', 'dmg', 'deb', 'rpm', 'appimage', 'dll', 'sys'].includes(ext) || mime.includes('msdownload') || mime.includes('octet-stream') && isExecutableFilename(filename)) {
+  if (['exe', 'msi', 'apk', 'dmg', 'deb', 'rpm', 'appimage', 'dll', 'sys', 'bat', 'cmd', 'ps1'].includes(ext) || mime.includes('msdownload')) {
     return 'Software';
   }
   return 'Other';
@@ -336,8 +342,82 @@ export function detectMagicSignature(buffer: Buffer): { signature: string | null
   return { signature: null, detectedMime: null };
 }
 
+export function isMimeExtensionMismatch(filename: string, detectedMime: string | null): boolean {
+  if (!detectedMime) return false;
+  const ext = path.extname(filename).replace(/^\./, '').toLowerCase();
+  if (!ext) return false;
+
+  const isExeBinary =
+    detectedMime === 'application/vnd.microsoft.portable-executable' ||
+    detectedMime === 'application/x-elf';
+  if (isExeBinary && !EXECUTABLE_EXTENSIONS.has(ext)) {
+    return true;
+  }
+
+  const expectations: Record<string, string[]> = {
+    pdf: ['application/pdf'],
+    png: ['image/png'],
+    jpg: ['image/jpeg'],
+    jpeg: ['image/jpeg'],
+    gif: ['image/gif'],
+    mp4: ['video/mp4'],
+    mp3: ['audio/mpeg'],
+    zip: ['application/zip'],
+    gz: ['application/gzip'],
+  };
+  const allowed = expectations[ext];
+  if (!allowed) return false;
+  return !allowed.includes(detectedMime);
+}
+
 export function sanitizeExpectedSha256(raw?: string | null): string | null {
   if (!raw) return null;
   const cleaned = raw.trim().toLowerCase();
   return /^[a-f0-9]{64}$/.test(cleaned) ? cleaned : null;
+}
+
+export function sanitizeExpectedChecksum(raw?: string | null): { algorithm: 'sha256' | 'sha512'; value: string } | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(cleaned)) return { algorithm: 'sha256', value: cleaned };
+  if (/^[a-f0-9]{128}$/.test(cleaned)) return { algorithm: 'sha512', value: cleaned };
+  return null;
+}
+
+export function validateNativeMessagingPayload(payload: unknown): {
+  valid: boolean;
+  reason?: string;
+  sanitized?: { command: string; url?: string; filename?: string; extensionId?: string };
+} {
+  if (!payload || typeof payload !== 'object') {
+    return { valid: false, reason: 'Payload must be a JSON object.' };
+  }
+  const serialized = JSON.stringify(payload);
+  if (serialized.length > 8192) {
+    return { valid: false, reason: 'Message exceeds maximum Native Messaging size (8 KB).' };
+  }
+  const obj = payload as Record<string, unknown>;
+  const command = typeof obj.command === 'string' ? obj.command : '';
+  if (!APPROVED_NATIVE_COMMANDS.has(command)) {
+    return { valid: false, reason: `Disallowed Native Messaging command "${command}".` };
+  }
+  // Never accept arbitrary filesystem paths from extensions
+  if ('path' in obj || 'destination' in obj || 'dir' in obj || 'exec' in obj) {
+    return { valid: false, reason: 'Filesystem paths and execution commands are rejected from browser extensions.' };
+  }
+  if (command === 'add_download') {
+    if (typeof obj.url !== 'string' || !/^https?:\/\//i.test(obj.url.trim())) {
+      return { valid: false, reason: 'add_download requires a valid http/https URL.' };
+    }
+    return {
+      valid: true,
+      sanitized: {
+        command,
+        url: obj.url.trim().slice(0, 4096),
+        filename: typeof obj.filename === 'string' ? sanitizeFilename(obj.filename) : undefined,
+        extensionId: typeof obj.extensionId === 'string' ? obj.extensionId.slice(0, 128) : undefined,
+      },
+    };
+  }
+  return { valid: true, sanitized: { command } };
 }

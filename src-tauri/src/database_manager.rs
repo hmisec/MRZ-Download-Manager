@@ -60,11 +60,51 @@ impl DatabaseManager {
                 id TEXT PRIMARY KEY,
                 download_id TEXT NOT NULL,
                 sha256 TEXT NOT NULL,
-                expected_sha256 TEXT,
+                sha512 TEXT,
+                expected_checksum TEXT,
                 size_bytes INTEGER NOT NULL,
+                mime_mismatch INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL,
                 checked_at TEXT NOT NULL,
                 FOREIGN KEY (download_id) REFERENCES downloads(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS download_profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                connections INTEGER NOT NULL DEFAULT 8,
+                speed_limit_kbps INTEGER NOT NULL DEFAULT 0,
+                max_retries INTEGER NOT NULL DEFAULT 3,
+                auto_resume INTEGER NOT NULL DEFAULT 1,
+                schedule_only INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS custom_categories (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                folder_name TEXT NOT NULL,
+                extensions TEXT NOT NULL,
+                mime_prefixes TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS statistics_events (
+                id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                bytes INTEGER NOT NULL DEFAULT 0,
+                avg_speed_bps INTEGER NOT NULL DEFAULT 0,
+                peak_speed_bps INTEGER NOT NULL DEFAULT 0,
+                timestamp TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS plugins (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                permissions TEXT NOT NULL,
+                signature_status TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0
             );
             "#,
         )

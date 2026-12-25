@@ -6,11 +6,16 @@ import type {
   CategoryRule,
   DashboardSnapshot,
   DownloadItem,
+  DownloadProfile,
+  DuplicateCheckResult,
+  LinkAnalysisResult,
+  PluginEntry,
   QueueProfile,
   SegmentState,
   SpeedSample,
+  StatisticsSummary,
 } from './types.ts';
-import { DATA_ROOT, DatabaseManager } from './database_manager.ts';
+import { DATA_ROOT, DatabaseManager, isPortableMarkerPresent } from './database_manager.ts';
 import { FileManager } from './file_manager.ts';
 import { IntegrityChecker } from './integrity_checker.ts';
 import {
@@ -40,6 +45,7 @@ interface ProbeResult {
   mimeType: string;
   totalBytes: number | null;
   supportsRange: boolean;
+  serverHeader: string | null;
   etag: string | null;
   lastModified: string | null;
   statusCode: number;
@@ -53,6 +59,7 @@ interface ActiveTaskHandle {
   bytesWindow: number;
   lastBytesTotal: number;
   lastTickMs: number;
+  peakSpeedBps: number;
 }
 
 export class BandwidthController {
@@ -133,7 +140,6 @@ export class DownloadEngine {
     this.bandwidth = new BandwidthController();
 
     this.ticker = setInterval(() => this.onMetricsTick(), 1000);
-    // Optional startup resume if explicitly enabled
     if (this.db.getState().settings.autoResumeOnStartup) {
       setTimeout(() => this.resumeInterruptedOnStartup(), 500);
     }
@@ -159,8 +165,10 @@ export class DownloadEngine {
         const dt = Math.max(0.25, (now - handle.lastTickMs) / 1000);
         const deltaBytes = Math.max(0, item.downloadedBytes - handle.lastBytesTotal);
         const instSpeed = Math.round(deltaBytes / dt);
-        // Smooth slightly so graphs read naturally while staying strictly derived from real bytes
         item.speedBps = item.speedBps === 0 ? instSpeed : Math.round(item.speedBps * 0.4 + instSpeed * 0.6);
+        if (item.speedBps > handle.peakSpeedBps) {
+          handle.peakSpeedBps = item.speedBps;
+        }
         handle.lastBytesTotal = item.downloadedBytes;
         handle.lastTickMs = now;
         totalSpeed += item.speedBps;
@@ -174,6 +182,11 @@ export class DownloadEngine {
         item.speedBps = 0;
         item.etaSeconds = null;
       }
+    }
+
+    if (totalSpeed > state.peakSpeedBps) {
+      state.peakSpeedBps = totalSpeed;
+      this.db.scheduleSave();
     }
 
     this.speedHistory.push({ timestamp: now, speedBps: totalSpeed, activeCount });
@@ -294,6 +307,7 @@ export class DownloadEngine {
         mimeType: spec.mimeType,
         totalBytes: spec.sizeBytes,
         supportsRange: spec.supportsRange,
+        serverHeader: 'MRZ-Local-Test-Server/2.0',
         etag: getTestScenarioEtag(spec, downloadId, isResume),
         lastModified: getTestScenarioLastModified(spec),
         statusCode: spec.supportsRange ? 206 : 200,
@@ -314,7 +328,7 @@ export class DownloadEngine {
       try {
         const headAttempt = await this.fetchWithSafeRedirects(
           validated.normalizedUrl,
-          { method: 'HEAD', headers: { 'User-Agent': 'MRZ-Download-Manager/1.0' } },
+          { method: 'HEAD', headers: { 'User-Agent': 'MRZ-Download-Manager/2.0' } },
           controller.signal
         );
         res = headAttempt.response;
@@ -331,7 +345,7 @@ export class DownloadEngine {
           {
             method: 'GET',
             headers: {
-              'User-Agent': 'MRZ-Download-Manager/1.0',
+              'User-Agent': 'MRZ-Download-Manager/2.0',
               Range: 'bytes=0-0',
             },
           },
@@ -340,7 +354,6 @@ export class DownloadEngine {
         res = getProbe.response;
         finalUrl = getProbe.finalUrl;
         hostname = getProbe.hostname;
-        // Abort body read immediately after headers
         if (res.body) {
           void res.body.cancel();
         }
@@ -389,6 +402,7 @@ export class DownloadEngine {
         mimeType,
         totalBytes: totalBytes && totalBytes > 0 ? totalBytes : null,
         supportsRange,
+        serverHeader: res.headers.get('server'),
         etag: res.headers.get('etag'),
         lastModified: res.headers.get('last-modified'),
         statusCode: res.status,
@@ -401,15 +415,139 @@ export class DownloadEngine {
     }
   }
 
+  async analyzeLink(rawUrl: string): Promise<LinkAnalysisResult> {
+    const validated = await validateDownloadUrl(rawUrl);
+    if (!validated.valid) {
+      return {
+        valid: false,
+        reachable: false,
+        isInternalTest: false,
+        normalizedUrl: '',
+        hostname: validated.hostname,
+        statusCode: null,
+        filename: '',
+        totalBytes: null,
+        mimeType: '',
+        supportsRange: false,
+        serverHeader: null,
+        etag: null,
+        lastModified: null,
+        recommendedConnections: 1,
+        isExecutableWarning: false,
+        warning: null,
+        error: validated.reason || 'Invalid URL.',
+      };
+    }
+
+    try {
+      const probe = await this.probeRemote(validated.normalizedUrl, 'probe-only', false);
+      let recommended = 1;
+      if (probe.supportsRange) {
+        if (probe.totalBytes && probe.totalBytes < 1024 * 1024) recommended = 2;
+        else if (probe.totalBytes && probe.totalBytes < 3 * 1024 * 1024) recommended = 4;
+        else recommended = this.db.getState().settings.defaultConnectionsPerDownload;
+      }
+      const execWarn = isExecutableFilename(probe.filename);
+      return {
+        valid: true,
+        reachable: true,
+        isInternalTest: probe.isInternalTest,
+        normalizedUrl: probe.finalUrl,
+        hostname: probe.sourceDomain,
+        statusCode: probe.statusCode,
+        filename: probe.filename,
+        totalBytes: probe.totalBytes,
+        mimeType: probe.mimeType,
+        supportsRange: probe.supportsRange,
+        serverHeader: probe.serverHeader,
+        etag: probe.etag,
+        lastModified: probe.lastModified,
+        recommendedConnections: recommended,
+        isExecutableWarning: execWarn,
+        warning: !probe.supportsRange
+          ? 'Server does not support HTTP Range; single-connection mode recommended.'
+          : execWarn
+            ? 'Executable file extension detected. Verify publisher and checksum before running.'
+            : null,
+        error: null,
+      };
+    } catch (err) {
+      const e = err as Error & { code?: string };
+      const statusMatch = /^HTTP_(\d{3})$/.exec(e.code || '');
+      return {
+        valid: true,
+        reachable: false,
+        isInternalTest: validated.isInternalTest,
+        normalizedUrl: validated.normalizedUrl,
+        hostname: validated.hostname,
+        statusCode: statusMatch ? parseInt(statusMatch[1], 10) : null,
+        filename: extractFilenameFromUrl(validated.normalizedUrl),
+        totalBytes: null,
+        mimeType: 'application/octet-stream',
+        supportsRange: false,
+        serverHeader: null,
+        etag: null,
+        lastModified: null,
+        recommendedConnections: 1,
+        isExecutableWarning: false,
+        warning: null,
+        error: e.message,
+      };
+    }
+  }
+
+  checkDuplicate(filename: string, totalBytes?: number | null, expectedSha256?: string | null): DuplicateCheckResult {
+    const safeName = sanitizeFilename(filename);
+    const downloads = this.db.getState().downloads;
+    const match = downloads.find((d) => d.filename.toLowerCase() === safeName.toLowerCase() && d.status !== 'Cancelled');
+    if (!match) {
+      return { hasDuplicate: false, matchType: 'none', existing: null, suggestedFilename: safeName };
+    }
+
+    const normHash = sanitizeExpectedSha256(expectedSha256);
+    let matchType: DuplicateCheckResult['matchType'] = 'filename_only';
+    if (normHash && match.actualSha256 && normHash === match.actualSha256.toLowerCase()) {
+      matchType = 'filename_and_hash';
+    } else if (totalBytes && match.totalBytes && totalBytes === match.totalBytes) {
+      matchType = 'filename_and_size';
+    }
+
+    const dotIdx = safeName.lastIndexOf('.');
+    const stem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+    const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+    let counter = 1;
+    let suggested = `${stem} (${counter})${ext}`;
+    while (downloads.some((d) => d.filename.toLowerCase() === suggested.toLowerCase()) && counter < 200) {
+      counter += 1;
+      suggested = `${stem} (${counter})${ext}`;
+    }
+
+    return {
+      hasDuplicate: true,
+      matchType,
+      existing: {
+        id: match.id,
+        filename: match.filename,
+        status: match.status,
+        totalBytes: match.totalBytes,
+        actualSha256: match.actualSha256,
+        destinationPath: match.destinationPath,
+      },
+      suggestedFilename: suggested,
+    };
+  }
+
   async addDownload(input: {
     url: string;
     filename?: string;
     connections?: number;
     queueId?: string;
+    profileId?: string;
     priority?: 'high' | 'normal' | 'low';
     expectedSha256?: string | null;
     startImmediately?: boolean;
     perDownloadSpeedLimitKbps?: number;
+    duplicateAction?: 'rename' | 'overwrite' | 'cancel';
   }): Promise<DownloadItem> {
     const validated = await validateDownloadUrl(input.url);
     if (!validated.valid) {
@@ -417,21 +555,40 @@ export class DownloadEngine {
     }
 
     const state = this.db.getState();
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
     const scenario = validated.isInternalTest && validated.scenario ? getTestScenarioSpec(validated.scenario) : null;
+    const profile = state.profiles.find((p) => p.id === (input.profileId || state.settings.defaultDownloadProfileId)) || state.profiles[0];
 
-    const initialFilename = sanitizeFilename(
+    let initialFilename = sanitizeFilename(
       input.filename || scenario?.filename || extractFilenameFromUrl(validated.normalizedUrl)
     );
+
+    const dup = this.checkDuplicate(initialFilename, scenario?.sizeBytes ?? null, input.expectedSha256);
+    if (dup.hasDuplicate && dup.existing) {
+      if (input.duplicateAction === 'cancel') {
+        throw new Error('Download cancelled by duplicate detection rule.');
+      }
+      if (input.duplicateAction === 'overwrite') {
+        this.removeDownload(dup.existing.id, true);
+      } else if (input.duplicateAction === 'rename') {
+        initialFilename = dup.suggestedFilename;
+      }
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
     const mimeType = scenario?.mimeType || 'application/octet-stream';
-    const category = detectCategoryFromFile(initialFilename, mimeType);
+    const category = detectCategoryFromFile(initialFilename, mimeType, state.categoryRules);
     const expectedSha = sanitizeExpectedSha256(input.expectedSha256) || (scenario ? getExpectedSha256ForScenario(scenario.id) : null);
     const connectionsConfigured = Math.max(
       1,
-      Math.min(16, Math.round(input.connections ?? state.settings.defaultConnectionsPerDownload))
+      Math.min(16, Math.round(input.connections ?? profile?.connections ?? state.settings.defaultConnectionsPerDownload))
     );
-    const queueId = state.queues.some((q) => q.id === input.queueId) ? input.queueId! : 'default';
+    const queueId =
+      profile?.scheduleOnly && state.queues.some((q) => q.id === 'scheduled')
+        ? 'scheduled'
+        : state.queues.some((q) => q.id === input.queueId)
+          ? input.queueId!
+          : 'default';
 
     const item: DownloadItem = {
       id,
@@ -455,14 +612,17 @@ export class DownloadEngine {
       lastModified: null,
       expectedSha256: expectedSha,
       actualSha256: null,
+      actualSha512: null,
       verificationStatus: 'unverified',
+      mimeMismatchWarning: false,
       isExecutableWarning: isExecutableFilename(initialFilename),
       isMedia: isDirectMediaFile(initialFilename, mimeType),
       queueId,
+      profileId: profile?.id || 'normal',
       priority: input.priority || 'normal',
       retryCount: 0,
-      maxRetries: state.settings.maxRetries,
-      perDownloadSpeedLimitKbps: Math.max(0, Number(input.perDownloadSpeedLimitKbps) || 0),
+      maxRetries: profile?.maxRetries ?? state.settings.maxRetries,
+      perDownloadSpeedLimitKbps: Math.max(0, Number(input.perDownloadSpeedLimitKbps ?? profile?.speedLimitKbps ?? 0)),
       segments: [],
       createdAt: now,
       updatedAt: now,
@@ -474,7 +634,7 @@ export class DownloadEngine {
     state.downloads.unshift(item);
     this.db.flushNow();
 
-    const shouldStartNow = input.startImmediately !== false;
+    const shouldStartNow = input.startImmediately !== false && !profile?.scheduleOnly;
     if (shouldStartNow && this.activeHandles.size < Math.max(1, state.settings.maxSimultaneousDownloads)) {
       void this.startDownloadExecution(item.id, false);
     } else {
@@ -499,7 +659,6 @@ export class DownloadEngine {
       ];
     }
 
-    // Adaptive segment count: don't overload servers on small files
     let segCount = item.connectionsConfigured;
     if (totalBytes < 1024 * 1024) segCount = Math.min(segCount, 2);
     else if (totalBytes < 3 * 1024 * 1024) segCount = Math.min(segCount, 4);
@@ -588,7 +747,7 @@ export class DownloadEngine {
         });
       } else {
         const headers: Record<string, string> = {
-          'User-Agent': 'MRZ-Download-Manager/1.0',
+          'User-Agent': 'MRZ-Download-Manager/2.0',
         };
         if (probe.supportsRange && segment.endByte >= resumeStart) {
           headers.Range = `bytes=${resumeStart}-${segment.endByte}`;
@@ -597,7 +756,6 @@ export class DownloadEngine {
 
         const { response } = await this.fetchWithSafeRedirects(probe.finalUrl, { method: 'GET', headers }, signal);
         if (probe.supportsRange && isAppend && response.status === 200) {
-          // Server ignored Range and sent full body; stop unsafe append!
           if (response.body) void response.body.cancel();
           throw Object.assign(new Error('Server refused partial Range request (returned HTTP 200). Unsafe resume stopped.'), { code: 'RANGE_IGNORED', retryable: false });
         }
@@ -608,7 +766,6 @@ export class DownloadEngine {
           throw new Error('Empty response body from server.');
         }
 
-        // Convert Web ReadableStream to async iterator
         const nodeStream = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream);
         for await (const chunk of nodeStream) {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -636,12 +793,14 @@ export class DownloadEngine {
       this.retryTimers.delete(id);
     }
 
+    const startTimeMs = Date.now();
     const controller = new AbortController();
     const handle: ActiveTaskHandle = {
       controller,
       bytesWindow: 0,
       lastBytesTotal: item.downloadedBytes,
-      lastTickMs: Date.now(),
+      lastTickMs: startTimeMs,
+      peakSpeedBps: 0,
     };
     this.activeHandles.set(id, handle);
 
@@ -655,27 +814,37 @@ export class DownloadEngine {
     try {
       const probe = await this.probeRemote(item.url, item.id, isResume);
 
-      // Detect resource change before unsafe resume
       if (isResume && item.downloadedBytes > 0) {
         if (!probe.supportsRange) {
           item.resumableReason = 'Server does not advertise HTTP Range support; resuming requires restarting from byte 0.';
           item.segments = this.createSegments(item, probe.totalBytes, false);
           item.downloadedBytes = 0;
-        } else if (item.etag && probe.etag && item.etag !== probe.etag) {
+        } else if (
+          (item.etag && probe.etag && item.etag !== probe.etag) ||
+          (!item.etag && item.lastModified && probe.lastModified && item.lastModified !== probe.lastModified)
+        ) {
           item.resourceChanged = true;
           item.status = 'Failed';
           item.errorCode = 'RESOURCE_CHANGED';
-          item.errorMessage = `Resource changed on server (ETag drifted from ${item.etag} to ${probe.etag}). Unsafe resume stopped to prevent file corruption.`;
-          item.resumableReason = 'ETag mismatch detected. Start fresh to download the updated resource cleanly.';
+          item.errorMessage = `Resource changed on server (ETag/Last-Modified mismatch). Unsafe resume stopped to prevent file corruption.`;
+          item.resumableReason = 'Start fresh to download the updated resource cleanly.';
           item.connectionsActive = 0;
           item.speedBps = 0;
+          state.statsEvents.push({
+            id: crypto.randomUUID(),
+            timestamp: new Date().toISOString(),
+            type: 'failed',
+            category: item.category,
+            bytes: 0,
+            avgSpeedBps: 0,
+            peakSpeedBps: 0,
+          });
           this.activeHandles.delete(id);
           this.db.flushNow();
           return;
         }
       }
 
-      // Sync probed metadata
       item.sourceDomain = probe.sourceDomain;
       item.mimeType = probe.mimeType;
       item.totalBytes = probe.totalBytes;
@@ -683,23 +852,20 @@ export class DownloadEngine {
       item.etag = probe.etag;
       item.lastModified = probe.lastModified;
       item.isMedia = isDirectMediaFile(item.filename, item.mimeType);
-      item.category = detectCategoryFromFile(item.filename, item.mimeType);
+      item.category = detectCategoryFromFile(item.filename, item.mimeType, state.categoryRules);
       item.isExecutableWarning = isExecutableFilename(item.filename);
       if (probe.expectedSha256 && !item.expectedSha256) {
         item.expectedSha256 = probe.expectedSha256;
       }
 
-      if (!item.supportsRange) {
-        item.resumableReason = 'Server does not support HTTP Range (single-connection fallback active).';
-      } else {
-        item.resumableReason = null;
-      }
+      item.resumableReason = !item.supportsRange
+        ? 'Server does not support HTTP Range (single-connection fallback active).'
+        : null;
 
       if (!item.segments.length) {
         item.segments = this.createSegments(item, probe.totalBytes, probe.supportsRange);
       }
 
-      // Recalculate verified bytes from disk before starting
       if (item.supportsRange) {
         for (const seg of item.segments) {
           seg.downloadedBytes = this.fileManager.getVerifiedSegmentBytes(seg);
@@ -726,7 +892,6 @@ export class DownloadEngine {
         throw rejected.reason;
       }
 
-      // Verify all bytes present before finalizing
       item.status = 'Verifying';
       item.connectionsActive = 0;
       item.speedBps = 0;
@@ -744,21 +909,49 @@ export class DownloadEngine {
       item.filename = unique.filename;
       item.downloadedBytes = item.totalBytes ?? item.downloadedBytes;
 
-      // Always verify file size & SHA-256 before reporting completion
       const record = await this.integrity.verifyDownload(item);
       state.verifications.unshift(record);
-      if (state.verifications.length > 100) state.verifications.pop();
+      if (state.verifications.length > 120) state.verifications.pop();
       item.actualSha256 = record.sha256;
+      item.actualSha512 = record.sha512;
+      item.mimeMismatchWarning = record.mimeMismatchWarning;
+
+      const elapsedSec = Math.max(0.25, (Date.now() - startTimeMs) / 1000);
+      const avgSpeed = Math.round(item.downloadedBytes / elapsedSec);
+      const peakSpeed = Math.max(avgSpeed, handle.peakSpeedBps);
+      if (peakSpeed > state.peakSpeedBps) state.peakSpeedBps = peakSpeed;
 
       if (record.status === 'mismatch') {
         item.verificationStatus = 'mismatch';
         item.status = 'Failed';
         item.errorCode = 'INTEGRITY_MISMATCH';
         item.errorMessage = 'File verification failed: checksum or size did not match expected values.';
+        state.statsEvents.push({
+          id: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          type: 'failed',
+          category: item.category,
+          bytes: 0,
+          avgSpeedBps: avgSpeed,
+          peakSpeedBps: peakSpeed,
+        });
       } else {
         item.verificationStatus = record.status === 'missing' ? 'unverified' : record.status;
         item.status = 'Completed';
         item.completedAt = new Date().toISOString();
+        state.statsEvents.push({
+          id: crypto.randomUUID(),
+          timestamp: item.completedAt,
+          type: 'completed',
+          category: item.category,
+          bytes: item.downloadedBytes,
+          avgSpeedBps: avgSpeed,
+          peakSpeedBps: peakSpeed,
+        });
+      }
+
+      if (state.statsEvents.length > 500) {
+        state.statsEvents.splice(0, state.statsEvents.length - 500);
       }
 
       this.fileManager.cleanupSegments(item.id);
@@ -801,6 +994,15 @@ export class DownloadEngine {
       if (isResetOrTransient && settings.autoRetry && item.retryCount < item.maxRetries && item.supportsRange !== false) {
         item.retryCount += 1;
         item.status = 'Interrupted';
+        state.statsEvents.push({
+          id: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          type: 'retry',
+          category: item.category,
+          bytes: 0,
+          avgSpeedBps: 0,
+          peakSpeedBps: 0,
+        });
         const delayMs = Math.max(1000, settings.retryIntervalSeconds * 1000 * item.retryCount);
         item.errorMessage = `${message} Retrying automatically (${item.retryCount}/${item.maxRetries}) in ${Math.round(delayMs / 1000)}s…`;
         const timer = setTimeout(() => {
@@ -810,6 +1012,17 @@ export class DownloadEngine {
         this.retryTimers.set(item.id, timer);
       } else {
         item.status = code === 'ECONNRESET' ? 'Interrupted' : 'Failed';
+        if (item.status === 'Failed') {
+          state.statsEvents.push({
+            id: crypto.randomUUID(),
+            timestamp: new Date().toISOString(),
+            type: 'failed',
+            category: item.category,
+            bytes: 0,
+            avgSpeedBps: 0,
+            peakSpeedBps: 0,
+          });
+        }
       }
 
       item.updatedAt = new Date().toISOString();
@@ -829,7 +1042,6 @@ export class DownloadEngine {
       clearTimeout(timer);
       this.retryTimers.delete(id);
     }
-
     const handle = this.activeHandles.get(id);
     if (handle) {
       handle.controller.abort();
@@ -858,8 +1070,7 @@ export class DownloadEngine {
 
   resumeDownload(id: string, restartFresh = false): DownloadItem | null {
     const item = this.db.getState().downloads.find((d) => d.id === id);
-    if (!item) return null;
-    if (item.status === 'Completed') return item;
+    if (!item || item.status === 'Completed') return item || null;
 
     if (restartFresh) {
       this.fileManager.cleanupSegments(item.id);
@@ -876,11 +1087,28 @@ export class DownloadEngine {
     return item;
   }
 
-  async refreshDownloadUrl(id: string, newUrl: string): Promise<DownloadItem | null> {
+  async refreshDownloadUrl(id: string, newUrl: string, forceRestart = false): Promise<DownloadItem | null> {
     const item = this.db.getState().downloads.find((d) => d.id === id);
     if (!item) return null;
     const check = await validateDownloadUrl(newUrl);
     if (!check.valid) throw new Error(check.reason || 'Invalid refreshed URL.');
+
+    // Validate new resource metadata before merging partial segments
+    if (!forceRestart && item.downloadedBytes > 0) {
+      const newProbe = await this.probeRemote(check.normalizedUrl, item.id, true);
+      const sizeMismatch = item.totalBytes !== null && newProbe.totalBytes !== null && item.totalBytes !== newProbe.totalBytes;
+      const etagMismatch = item.etag && newProbe.etag && item.etag !== newProbe.etag;
+      if (sizeMismatch || etagMismatch) {
+        throw new Error('New link points to a different file (size or ETag mismatch). Restart fresh to avoid corrupting the file.');
+      }
+    }
+
+    if (forceRestart) {
+      this.fileManager.cleanupSegments(item.id);
+      item.segments = [];
+      item.downloadedBytes = 0;
+      item.resourceChanged = false;
+    }
 
     item.url = check.normalizedUrl;
     item.sourceDomain = check.hostname;
@@ -889,7 +1117,7 @@ export class DownloadEngine {
     item.retryCount = 0;
     item.updatedAt = new Date().toISOString();
     this.db.flushNow();
-    void this.startDownloadExecution(item.id, item.downloadedBytes > 0);
+    void this.startDownloadExecution(item.id, !forceRestart && item.downloadedBytes > 0);
     return item;
   }
 
@@ -953,16 +1181,18 @@ export class DownloadEngine {
     }
   }
 
-  async verifyDownloadById(id: string, expectedSha256?: string | null) {
+  async verifyDownloadById(id: string, expectedChecksum?: string | null) {
     const state = this.db.getState();
     const item = state.downloads.find((d) => d.id === id);
     if (!item) return null;
-    const record = await this.integrity.verifyDownload(item, expectedSha256);
+    const record = await this.integrity.verifyDownload(item, expectedChecksum);
     state.verifications.unshift(record);
-    if (state.verifications.length > 100) state.verifications.pop();
+    if (state.verifications.length > 120) state.verifications.pop();
     item.actualSha256 = record.sha256 || item.actualSha256;
-    if (expectedSha256) {
-      item.expectedSha256 = sanitizeExpectedSha256(expectedSha256);
+    item.actualSha512 = record.sha512 || item.actualSha512;
+    item.mimeMismatchWarning = record.mimeMismatchWarning;
+    if (expectedChecksum && expectedChecksum.trim().length === 64) {
+      item.expectedSha256 = sanitizeExpectedSha256(expectedChecksum);
     }
     if (record.status !== 'missing') {
       item.verificationStatus = record.status;
@@ -983,6 +1213,12 @@ export class DownloadEngine {
       perDownloadSpeedLimitKbps: Math.max(0, Number(partial.perDownloadSpeedLimitKbps ?? state.settings.perDownloadSpeedLimitKbps)),
       maxRetries: Math.max(0, Math.min(10, Number(partial.maxRetries ?? state.settings.maxRetries))),
       retryIntervalSeconds: Math.max(1, Math.min(60, Number(partial.retryIntervalSeconds ?? state.settings.retryIntervalSeconds))),
+      browserCapturedExtensions: Array.isArray(partial.browserCapturedExtensions)
+        ? partial.browserCapturedExtensions.map((e) => String(e).replace(/^\./, '').trim().toLowerCase()).filter(Boolean)
+        : state.settings.browserCapturedExtensions,
+      excludedDomains: Array.isArray(partial.excludedDomains)
+        ? partial.excludedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+        : state.settings.excludedDomains,
     };
     this.db.flushNow();
     this.pumpQueues();
@@ -1000,6 +1236,7 @@ export class DownloadEngine {
     if (typeof partial.scheduleStart === 'string') queue.scheduleStart = partial.scheduleStart;
     if (typeof partial.scheduleEnd === 'string') queue.scheduleEnd = partial.scheduleEnd;
     if (typeof partial.autoStartNext === 'boolean') queue.autoStartNext = partial.autoStartNext;
+    if (typeof partial.shutdownAfterComplete === 'boolean') queue.shutdownAfterComplete = partial.shutdownAfterComplete;
     this.db.flushNow();
     this.pumpQueues();
     return queue;
@@ -1017,11 +1254,72 @@ export class DownloadEngine {
       scheduleStart: '02:00',
       scheduleEnd: '06:00',
       autoStartNext: true,
+      shutdownAfterComplete: false,
       createdAt: new Date().toISOString(),
     };
     this.db.getState().queues.push(queue);
     this.db.flushNow();
     return queue;
+  }
+
+  createProfile(input: Partial<DownloadProfile>): DownloadProfile {
+    const profile: DownloadProfile = {
+      id: `prof-${crypto.randomUUID().slice(0, 8)}`,
+      name: String(input.name || 'Custom Profile').trim().slice(0, 48),
+      description: String(input.description || '').trim().slice(0, 180),
+      connections: Math.max(1, Math.min(16, Math.round(Number(input.connections) || 8))),
+      speedLimitKbps: Math.max(0, Math.round(Number(input.speedLimitKbps) || 0)),
+      maxRetries: Math.max(0, Math.min(10, Math.round(Number(input.maxRetries) || 3))),
+      autoResume: input.autoResume !== false,
+      scheduleOnly: Boolean(input.scheduleOnly),
+      builtIn: false,
+    };
+    this.db.getState().profiles.push(profile);
+    this.db.flushNow();
+    return profile;
+  }
+
+  updateProfile(id: string, partial: Partial<DownloadProfile>): DownloadProfile | null {
+    const profile = this.db.getState().profiles.find((p) => p.id === id);
+    if (!profile) return null;
+    if (typeof partial.name === 'string' && partial.name.trim()) profile.name = partial.name.trim().slice(0, 48);
+    if (typeof partial.description === 'string') profile.description = partial.description.trim().slice(0, 180);
+    if (typeof partial.connections === 'number') profile.connections = Math.max(1, Math.min(16, Math.round(partial.connections)));
+    if (typeof partial.speedLimitKbps === 'number') profile.speedLimitKbps = Math.max(0, Math.round(partial.speedLimitKbps));
+    if (typeof partial.maxRetries === 'number') profile.maxRetries = Math.max(0, Math.min(10, Math.round(partial.maxRetries)));
+    if (typeof partial.autoResume === 'boolean') profile.autoResume = partial.autoResume;
+    if (typeof partial.scheduleOnly === 'boolean') profile.scheduleOnly = partial.scheduleOnly;
+    this.db.flushNow();
+    return profile;
+  }
+
+  deleteProfile(id: string): boolean {
+    const profiles = this.db.getState().profiles;
+    const idx = profiles.findIndex((p) => p.id === id && !p.builtIn);
+    if (idx === -1) return false;
+    profiles.splice(idx, 1);
+    this.db.flushNow();
+    return true;
+  }
+
+  createCategoryRule(input: { category: string; folderName?: string; extensions?: string[]; mimePrefixes?: string[] }): CategoryRule {
+    const safeName = sanitizeFilename(input.category, 'Custom').slice(0, 40);
+    const rule: CategoryRule = {
+      id: `cat-${crypto.randomUUID().slice(0, 8)}`,
+      category: safeName,
+      folderName: sanitizeFilename(input.folderName || safeName, safeName),
+      extensions: Array.isArray(input.extensions)
+        ? input.extensions.map((e) => String(e).replace(/^\./, '').trim().toLowerCase()).filter(Boolean)
+        : [],
+      mimePrefixes: Array.isArray(input.mimePrefixes)
+        ? input.mimePrefixes.map((m) => String(m).trim().toLowerCase()).filter(Boolean)
+        : [],
+      enabled: true,
+      custom: true,
+    };
+    this.db.getState().categoryRules.push(rule);
+    this.db.flushNow();
+    return rule;
   }
 
   updateCategoryRule(id: string, partial: Partial<CategoryRule>): CategoryRule | null {
@@ -1034,6 +1332,86 @@ export class DownloadEngine {
     if (typeof partial.enabled === 'boolean') rule.enabled = partial.enabled;
     this.db.flushNow();
     return rule;
+  }
+
+  deleteCategoryRule(id: string): boolean {
+    const rules = this.db.getState().categoryRules;
+    const idx = rules.findIndex((r) => r.id === id && r.custom);
+    if (idx === -1) return false;
+    rules.splice(idx, 1);
+    this.db.flushNow();
+    return true;
+  }
+
+  togglePlugin(id: string, enabled: boolean): PluginEntry | null {
+    const plugin = this.db.getState().plugins.find((p) => p.id === id);
+    if (!plugin) return null;
+    plugin.enabled = enabled;
+    this.db.flushNow();
+    return plugin;
+  }
+
+  computeStatistics(): StatisticsSummary {
+    const state = this.db.getState();
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    let totalCompletedFiles = 0;
+    let totalDownloadedBytes = 0;
+    let dailyBytes = 0;
+    let weeklyBytes = 0;
+    let monthlyBytes = 0;
+    let speedSum = 0;
+    let speedCount = 0;
+    let failedCount = 0;
+    let retryCount = 0;
+    const catMap = new Map<string, { count: number; bytes: number }>();
+
+    for (const ev of state.statsEvents) {
+      const age = now - new Date(ev.timestamp).getTime();
+      if (ev.type === 'completed') {
+        totalCompletedFiles += 1;
+        totalDownloadedBytes += ev.bytes;
+        if (age <= dayMs) dailyBytes += ev.bytes;
+        if (age <= 7 * dayMs) weeklyBytes += ev.bytes;
+        if (age <= 30 * dayMs) monthlyBytes += ev.bytes;
+        if (ev.avgSpeedBps > 0) {
+          speedSum += ev.avgSpeedBps;
+          speedCount += 1;
+        }
+        const entry = catMap.get(ev.category) || { count: 0, bytes: 0 };
+        entry.count += 1;
+        entry.bytes += ev.bytes;
+        catMap.set(ev.category, entry);
+      } else if (ev.type === 'failed') {
+        failedCount += 1;
+      } else if (ev.type === 'retry') {
+        retryCount += 1;
+      }
+    }
+
+    return {
+      totalCompletedFiles,
+      totalDownloadedBytes,
+      dailyBytes,
+      weeklyBytes,
+      monthlyBytes,
+      averageSpeedBps: speedCount > 0 ? Math.round(speedSum / speedCount) : 0,
+      peakSpeedBps: state.peakSpeedBps,
+      failedCount,
+      retryCount,
+      byCategory: Array.from(catMap.entries()).map(([category, val]) => ({
+        category,
+        count: val.count,
+        bytes: val.bytes,
+      })),
+    };
+  }
+
+  resetStatistics(): void {
+    const state = this.db.getState();
+    state.statsEvents = [];
+    state.peakSpeedBps = 0;
+    this.db.flushNow();
   }
 
   getSnapshot(): DashboardSnapshot {
@@ -1073,8 +1451,11 @@ export class DownloadEngine {
     return {
       downloads: state.downloads,
       queues: state.queues,
+      profiles: state.profiles,
       categoryRules: state.categoryRules,
       verifications: state.verifications,
+      plugins: state.plugins,
+      statistics: this.computeStatistics(),
       settings: state.settings,
       metrics: {
         currentSpeedBps,
@@ -1089,10 +1470,11 @@ export class DownloadEngine {
       },
       speedHistory: this.speedHistory,
       runtimeInfo: {
-        version: '0.1.0',
+        version: '0.2.0',
         engine: 'MRZ Native HTTP Range Engine (Preview Runtime)',
         platform: `${process.platform} / Node ${process.version}`,
         storageDir: DATA_ROOT,
+        portableModeActive: isPortableMarkerPresent(),
       },
     };
   }

@@ -1,19 +1,26 @@
-import type { DownloadCategory, DownloadStatus, LanguageCode } from './types';
+import type { DownloadStatus, LanguageCode } from './types';
 
 export interface Translations {
   appName: string;
   freeTagline: string;
   nav: {
     dashboard: string;
+    downloads: string;
+    queues: string;
+    scheduled: string;
+    categories: string;
+    stats: string;
+    security: string;
+    browser: string;
+    plugins: string;
+    settings: string;
+  };
+  filters: {
     all: string;
     active: string;
     completed: string;
     paused: string;
     failed: string;
-    queues: string;
-    categories: string;
-    security: string;
-    settings: string;
   };
   actions: {
     newDownload: string;
@@ -36,6 +43,19 @@ export interface Translations {
     hideDetails: string;
     ignore: string;
     downloadNow: string;
+    analyzeLink: string;
+    analyzing: string;
+    renameAndKeep: string;
+    overwriteExisting: string;
+    exportJson: string;
+    exportCsv: string;
+    importJson: string;
+    resetStats: string;
+    addCategory: string;
+    deleteLabel: string;
+    addProfile: string;
+    enable: string;
+    disable: string;
   };
   dashboard: {
     currentSpeed: string;
@@ -70,6 +90,7 @@ export interface Translations {
     filenamePlaceholder: string;
     connectionsLabel: string;
     queueLabel: string;
+    profileLabel: string;
     priorityLabel: string;
     priorityHigh: string;
     priorityNormal: string;
@@ -82,9 +103,10 @@ export interface Translations {
     manualUrlTab: string;
     addButton: string;
     adding: string;
+    duplicateTitle: string;
+    analysisTitle: string;
   };
   status: Record<DownloadStatus, string>;
-  categories: Record<DownloadCategory, string>;
   verification: {
     unverified: string;
     verified: string;
@@ -107,6 +129,7 @@ export interface Translations {
     smallFirst: string;
     largeFirst: string;
     manual: string;
+    shutdownOption: string;
   };
   security: {
     title: string;
@@ -114,52 +137,14 @@ export interface Translations {
     noticeTitle: string;
     noticeBody: string;
     checkFileTitle: string;
-    selectDownload: string;
     expectedChecksum: string;
     verifyButton: string;
     historyTitle: string;
     noHistory: string;
     noCompleted: string;
   };
-  settings: {
-    title: string;
-    subtitle: string;
-    generalSection: string;
-    networkSection: string;
-    recoverySection: string;
-    browserSection: string;
-    appearanceSection: string;
-    architectureSection: string;
-    themeLabel: string;
-    themeDark: string;
-    themeLight: string;
-    themeSystem: string;
-    languageLabel: string;
-    defaultDir: string;
-    maxSimultaneous: string;
-    connectionsPerDownload: string;
-    bandwidthProfile: string;
-    profileUnrestricted: string;
-    profileGaming: string;
-    profileStreaming: string;
-    profileCustom: string;
-    globalSpeedLimit: string;
-    perDownloadLimit: string;
-    autoRetry: string;
-    maxRetries: string;
-    retryInterval: string;
-    autoResumeStartup: string;
-    clipboardMonitoring: string;
-    autoOrganize: string;
-    autoVerify: string;
-    cleanupTemp: string;
-    browserInterception: string;
-    excludedDomains: string;
-    savedToast: string;
-  };
   clipboard: {
     detectedTitle: string;
-    detectedBody: string;
   };
 }
 
@@ -167,16 +152,23 @@ const en: Translations = {
   appName: 'MRZ Download Manager',
   freeTagline: 'Free forever · Open source · Local only',
   nav: {
-    dashboard: 'Dashboard',
-    all: 'All Downloads',
-    active: 'Active Downloads',
+    dashboard: 'Overview',
+    downloads: 'Downloads',
+    queues: 'Download Queue',
+    scheduled: 'Scheduled Downloads',
+    categories: 'Categories',
+    stats: 'Statistics',
+    security: 'Security Center',
+    browser: 'Browser Integration',
+    plugins: 'Plugins',
+    settings: 'Settings',
+  },
+  filters: {
+    all: 'All',
+    active: 'Active',
     completed: 'Completed',
     paused: 'Paused',
     failed: 'Failed',
-    queues: 'Download Queue',
-    categories: 'Categories',
-    security: 'Security Center',
-    settings: 'Settings',
   },
   actions: {
     newDownload: 'New Download',
@@ -188,7 +180,7 @@ const en: Translations = {
     cancel: 'Cancel',
     remove: 'Remove',
     saveFile: 'Save File',
-    verify: 'Verify SHA-256',
+    verify: 'Verify Checksums',
     refreshLink: 'Refresh Link',
     apply: 'Apply',
     close: 'Close',
@@ -199,6 +191,19 @@ const en: Translations = {
     hideDetails: 'Hide',
     ignore: 'Ignore',
     downloadNow: 'Download',
+    analyzeLink: 'Analyze Link',
+    analyzing: 'Analyzing…',
+    renameAndKeep: 'Rename & Keep Both',
+    overwriteExisting: 'Overwrite Existing',
+    exportJson: 'Export JSON',
+    exportCsv: 'Export CSV',
+    importJson: 'Import JSON',
+    resetStats: 'Reset Statistics',
+    addCategory: 'Add Category',
+    deleteLabel: 'Delete',
+    addProfile: 'Add Profile',
+    enable: 'Enable',
+    disable: 'Disable',
   },
   dashboard: {
     currentSpeed: 'Current Speed',
@@ -208,12 +213,12 @@ const en: Translations = {
     remainingTime: 'Remaining Time',
     networkStatus: 'Transfer State',
     speedGraphTitle: 'Download Speed',
-    speedGraphSubtitle: 'Measured live from active HTTP/HTTPS byte streams (last 60 seconds)',
+    speedGraphSubtitle: 'Live measurements from active HTTP/HTTPS streams (last 60s)',
     recentDownloads: 'Recent Downloads',
     localTestTitle: 'Built-in Range & Recovery Verification Suite',
-    localTestSubtitle: 'Run real local transfers to verify segmentation, pause/resume, drop recovery, ETag drift protection, and SHA-256 checks.',
+    localTestSubtitle: 'Run real local transfers to verify segmentation, drop recovery, ETag drift protection, SHA-256 and SHA-512 checks.',
     emptyTitle: 'No downloads yet',
-    emptyBody: 'Add a direct HTTP/HTTPS URL or launch a built-in verification scenario to test multi-segment downloads and recovery.',
+    emptyBody: 'Analyze a direct HTTP/HTTPS URL or run a built-in verification scenario to test segmented downloads and recovery.',
     networkIdle: 'Idle',
     networkActive: 'Downloading',
     networkLimited: 'Speed limited',
@@ -226,25 +231,28 @@ const en: Translations = {
   },
   modal: {
     title: 'New Download',
-    subtitle: 'Paste a direct HTTP/HTTPS link or run a local Range verification scenario.',
+    subtitle: 'Analyze a direct HTTP/HTTPS URL or launch a local Range verification scenario.',
     urlLabel: 'Download URL',
     urlPlaceholder: 'https://example.com/archive.zip',
     filenameLabel: 'Custom Filename (optional)',
     filenamePlaceholder: 'Leave empty to detect automatically',
     connectionsLabel: 'Connections',
     queueLabel: 'Queue',
+    profileLabel: 'Download Profile',
     priorityLabel: 'Priority',
     priorityHigh: 'High',
     priorityNormal: 'Normal',
     priorityLow: 'Low',
-    expectedShaLabel: 'Expected SHA-256 (optional)',
-    expectedShaPlaceholder: '64-character hex checksum for verification',
+    expectedShaLabel: 'Expected SHA-256 / SHA-512 (optional)',
+    expectedShaPlaceholder: '64-char SHA-256 or 128-char SHA-512 hex digest',
     speedLimitLabel: 'Speed Limit (KB/s, 0 = unlimited)',
     startNowLabel: 'Start download immediately',
     testScenariosTab: 'Local Test Suite',
     manualUrlTab: 'Direct URL',
     addButton: 'Start Download',
     adding: 'Adding…',
+    duplicateTitle: 'Duplicate filename detected',
+    analysisTitle: 'Link Analysis Report',
   },
   status: {
     Pending: 'Pending',
@@ -258,26 +266,17 @@ const en: Translations = {
     Failed: 'Failed',
     Cancelled: 'Cancelled',
   },
-  categories: {
-    Documents: 'Documents',
-    Videos: 'Videos',
-    Music: 'Music',
-    Images: 'Images',
-    Archives: 'Archives',
-    Software: 'Software',
-    Other: 'Other',
-  },
   verification: {
     unverified: 'Unverified',
-    verified: 'SHA-256 verified',
-    mismatch: 'Checksum mismatch',
-    calculated_only: 'Hash recorded',
-    warning: 'Executable warning',
+    verified: 'Checksum verified',
+    mismatch: 'Integrity mismatch',
+    calculated_only: 'Hashes recorded',
+    warning: 'Security warning',
     missing: 'File missing',
   },
   queues: {
     title: 'Download Queue',
-    subtitle: 'Organize concurrent transfers with priority rules and scheduled windows.',
+    subtitle: 'Manage concurrent transfers, priority ordering, and scheduling.',
     newQueuePlaceholder: 'Queue name (e.g. Large Archives)',
     maxConcurrent: 'Max concurrent',
     priorityMode: 'Priority mode',
@@ -289,59 +288,22 @@ const en: Translations = {
     smallFirst: 'Small files first',
     largeFirst: 'Large files first',
     manual: 'Manual priority',
+    shutdownOption: 'Shut down PC after queue completes (Windows desktop only, explicit confirmation)',
   },
   security: {
     title: 'Security Center',
-    subtitle: 'Inspect SHA-256 checksums, file sizes, detected binary signatures, and executable warnings.',
-    noticeTitle: 'Integrity verification notice',
-    noticeBody: 'Calculating a SHA-256 hash verifies file consistency against a trusted expected checksum—it does not guarantee a file is free of malware. Downloaded files are never executed automatically. Windows Defender integration runs inside the native Tauri desktop build.',
+    subtitle: 'SHA-256 & SHA-512 verification, MIME-vs-extension mismatch alerts, and executable warnings.',
+    noticeTitle: 'Security & verification disclosure',
+    noticeBody: 'Checksums verify consistency against a trusted expected hash—never safety from malware on their own. Downloaded files are never executed automatically. Windows digital signature inspection and Defender scanning run inside the native Windows Tauri build and are not performed in this Linux preview.',
     checkFileTitle: 'Verify Downloaded File',
-    selectDownload: 'Select completed file',
-    expectedChecksum: 'Trusted expected SHA-256 (optional)',
+    expectedChecksum: 'Expected SHA-256 (64 hex) or SHA-512 (128 hex)',
     verifyButton: 'Run Verification',
-    historyTitle: 'Verification History',
-    noHistory: 'No verification records yet. Complete a download to generate an automatic integrity record.',
+    historyTitle: 'Security Reports & History',
+    noHistory: 'No security reports yet. Complete a download to generate a full report.',
     noCompleted: 'Complete a download first to run manual checksum verification.',
-  },
-  settings: {
-    title: 'Settings',
-    subtitle: 'All preferences persist locally. Zero telemetry, zero accounts, zero tracking.',
-    generalSection: 'General & Storage',
-    networkSection: 'Bandwidth & Connections',
-    recoverySection: 'Retry & Recovery',
-    browserSection: 'Browser Integration',
-    appearanceSection: 'Appearance & Language',
-    architectureSection: 'Desktop Runtime & Updates',
-    themeLabel: 'Theme',
-    themeDark: 'Dark',
-    themeLight: 'Light',
-    themeSystem: 'System',
-    languageLabel: 'Language',
-    defaultDir: 'Default download folder',
-    maxSimultaneous: 'Max simultaneous downloads',
-    connectionsPerDownload: 'Default connections per download',
-    bandwidthProfile: 'Bandwidth profile',
-    profileUnrestricted: 'Unrestricted',
-    profileGaming: 'Gaming mode (512 KB/s)',
-    profileStreaming: 'Video streaming mode (2 MB/s)',
-    profileCustom: 'Custom limit',
-    globalSpeedLimit: 'Global speed limit (KB/s, 0 = unlimited)',
-    perDownloadLimit: 'Default per-download limit (KB/s)',
-    autoRetry: 'Automatic retry on transient errors',
-    maxRetries: 'Maximum retry attempts',
-    retryInterval: 'Retry backoff base (seconds)',
-    autoResumeStartup: 'Auto-resume interrupted tasks on startup',
-    clipboardMonitoring: 'Prompt when pasting downloadable URLs',
-    autoOrganize: 'Automatically sort files into category folders',
-    autoVerify: 'Automatically calculate SHA-256 after completion',
-    cleanupTemp: 'Remove temporary segment files when cancelled',
-    browserInterception: 'Enable browser download interception (via Native Messaging)',
-    excludedDomains: 'Excluded domains (comma-separated)',
-    savedToast: 'Settings saved locally.',
   },
   clipboard: {
     detectedTitle: 'Downloadable link detected',
-    detectedBody: 'Would you like to add this URL to MRZ Download Manager?',
   },
 };
 
@@ -350,15 +312,22 @@ const tr: Translations = {
   freeTagline: 'Sonsuza kadar ücretsiz · Açık kaynak · Yalnızca yerel',
   nav: {
     dashboard: 'Genel Bakış',
-    all: 'Tüm İndirmeler',
-    active: 'Aktif İndirmeler',
-    completed: 'Tamamlananlar',
-    paused: 'Duraklatılanlar',
-    failed: 'Başarısızlar',
+    downloads: 'İndirilenler',
     queues: 'İndirme Kuyruğu',
+    scheduled: 'Zamanlanmış İndirmeler',
     categories: 'Kategoriler',
+    stats: 'İstatistikler',
     security: 'Güvenlik Merkezi',
+    browser: 'Tarayıcı Entegrasyonu',
+    plugins: 'Eklentiler',
     settings: 'Ayarlar',
+  },
+  filters: {
+    all: 'Tümü',
+    active: 'Aktif',
+    completed: 'Tamamlanan',
+    paused: 'Duraklatılan',
+    failed: 'Başarısız',
   },
   actions: {
     newDownload: 'Yeni İndirme',
@@ -370,7 +339,7 @@ const tr: Translations = {
     cancel: 'İptal Et',
     remove: 'Kaldır',
     saveFile: 'Dosyayı Kaydet',
-    verify: 'SHA-256 Doğrula',
+    verify: 'Özet Doğrula',
     refreshLink: 'Bağlantıyı Yenile',
     apply: 'Uygula',
     close: 'Kapat',
@@ -381,6 +350,19 @@ const tr: Translations = {
     hideDetails: 'Gizle',
     ignore: 'Yoksay',
     downloadNow: 'İndir',
+    analyzeLink: 'Bağlantıyı Analiz Et',
+    analyzing: 'Analiz ediliyor…',
+    renameAndKeep: 'Yeniden Adlandır',
+    overwriteExisting: 'Üzerine Yaz',
+    exportJson: 'JSON Dışa Aktar',
+    exportCsv: 'CSV Dışa Aktar',
+    importJson: 'JSON İçe Aktar',
+    resetStats: 'İstatistikleri Sıfırla',
+    addCategory: 'Kategori Ekle',
+    deleteLabel: 'Sil',
+    addProfile: 'Profil Ekle',
+    enable: 'Etkinleştir',
+    disable: 'Devre Dışı Bırak',
   },
   dashboard: {
     currentSpeed: 'Anlık Hız',
@@ -390,12 +372,12 @@ const tr: Translations = {
     remainingTime: 'Kalan Süre',
     networkStatus: 'Aktarım Durumu',
     speedGraphTitle: 'İndirme Hızı',
-    speedGraphSubtitle: 'Aktif HTTP/HTTPS bayt akışlarından canlı ölçüm (son 60 saniye)',
+    speedGraphSubtitle: 'Aktif HTTP/HTTPS akışlarından canlı ölçüm (son 60 saniye)',
     recentDownloads: 'Son İndirmeler',
     localTestTitle: 'Yerleşik Range ve Kurtarma Doğrulama Paketi',
-    localTestSubtitle: 'Çok parçalı indirme, duraklat/devam et, kopma kurtarma, ETag değişimi koruması ve SHA-256 doğrulamasını gerçek yerel aktarımla test edin.',
+    localTestSubtitle: 'Parçalı indirme, kopma kurtarma, ETag değişim koruması, SHA-256 ve SHA-512 doğrulamasını test edin.',
     emptyTitle: 'Henüz indirme yok',
-    emptyBody: 'Doğrudan bir HTTP/HTTPS bağlantısı ekleyin veya çok parçalı indirme ve kurtarmayı test etmek için yerleşik doğrulama senaryosunu başlatın.',
+    emptyBody: 'Bir HTTP/HTTPS bağlantısını analiz edin veya parçalı indirme ve kurtarmayı test etmek için yerleşik doğrulama senaryosunu başlatın.',
     networkIdle: 'Boşta',
     networkActive: 'İndiriliyor',
     networkLimited: 'Hız sınırlı',
@@ -408,25 +390,28 @@ const tr: Translations = {
   },
   modal: {
     title: 'Yeni İndirme',
-    subtitle: 'Doğrudan bir HTTP/HTTPS bağlantısı yapıştırın veya yerel Range doğrulama senaryosu çalıştırın.',
+    subtitle: 'Doğrudan bir HTTP/HTTPS bağlantısını analiz edin veya yerel doğrulama senaryosu başlatın.',
     urlLabel: 'İndirme Bağlantısı (URL)',
     urlPlaceholder: 'https://ornek.com/arsiv.zip',
     filenameLabel: 'Özel Dosya Adı (isteğe bağlı)',
     filenamePlaceholder: 'Otomatik algılamak için boş bırakın',
     connectionsLabel: 'Bağlantı Sayısı',
     queueLabel: 'Kuyruk',
+    profileLabel: 'İndirme Profili',
     priorityLabel: 'Öncelik',
     priorityHigh: 'Yüksek',
     priorityNormal: 'Normal',
     priorityLow: 'Düşük',
-    expectedShaLabel: 'Beklenen SHA-256 (isteğe bağlı)',
-    expectedShaPlaceholder: 'Doğrulama için 64 karakterlik hex özet',
+    expectedShaLabel: 'Beklenen SHA-256 / SHA-512 (isteğe bağlı)',
+    expectedShaPlaceholder: '64 karakter SHA-256 veya 128 karakter SHA-512 hex özet',
     speedLimitLabel: 'Hız Sınırı (KB/sn, 0 = sınırsız)',
     startNowLabel: 'İndirmeyi hemen başlat',
     testScenariosTab: 'Yerel Test Paketi',
     manualUrlTab: 'Doğrudan URL',
     addButton: 'İndirmeyi Başlat',
     adding: 'Ekleniyor…',
+    duplicateTitle: 'Yinelenen dosya adı tespit edildi',
+    analysisTitle: 'Bağlantı Analiz Raporu',
   },
   status: {
     Pending: 'Bekliyor',
@@ -440,26 +425,17 @@ const tr: Translations = {
     Failed: 'Başarısız',
     Cancelled: 'İptal Edildi',
   },
-  categories: {
-    Documents: 'Belgeler',
-    Videos: 'Videolar',
-    Music: 'Müzik',
-    Images: 'Görseller',
-    Archives: 'Arşivler',
-    Software: 'Yazılım',
-    Other: 'Diğer',
-  },
   verification: {
     unverified: 'Doğrulanmadı',
-    verified: 'SHA-256 doğrulandı',
-    mismatch: 'Özet uyuşmuyor',
-    calculated_only: 'Özet hesaplandı',
-    warning: 'Çalıştırılabilir dosya uyarısı',
+    verified: 'Özet doğrulandı',
+    mismatch: 'Bütünlük uyuşmuyor',
+    calculated_only: 'Özetler hesaplandı',
+    warning: 'Güvenlik uyarısı',
     missing: 'Dosya bulunamadı',
   },
   queues: {
     title: 'İndirme Kuyruğu',
-    subtitle: 'Eşzamanlı indirmeleri öncelik kuralları ve zamanlama aralıklarıyla yönetin.',
+    subtitle: 'Eşzamanlı indirmeleri, öncelik sıralamasını ve zamanlama aralıklarını yönetin.',
     newQueuePlaceholder: 'Kuyruk adı (ör. Büyük Arşivler)',
     maxConcurrent: 'Eşzamanlı sınır',
     priorityMode: 'Öncelik kuralı',
@@ -471,62 +447,40 @@ const tr: Translations = {
     smallFirst: 'Küçük dosyalar önce',
     largeFirst: 'Büyük dosyalar önce',
     manual: 'Manuel öncelik',
+    shutdownOption: 'Kuyruk tamamlandığında bilgisayarı kapat (yalnızca Windows masaüstü sürümü, açık onay gerektirir)',
   },
   security: {
     title: 'Güvenlik Merkezi',
-    subtitle: 'SHA-256 özetlerini, dosya boyutlarını, ikili imzaları ve çalıştırılabilir dosya uyarılarını inceleyin.',
-    noticeTitle: 'Bütünlük doğrulama bilgilendirmesi',
-    noticeBody: 'SHA-256 hesaplaması yalnızca dosyanın güvenilir bir beklenen özetle tutarlılığını doğrular; zararsız olduğunu tek başına kanıtlamaz. İndirilen dosyalar asla otomatik çalıştırılmaz. Windows Defender entegrasyonu yerel Tauri masaüstü sürümünde çalışır.',
+    subtitle: 'SHA-256 ve SHA-512 doğrulaması, MIME-uzantı uyuşmazlığı ve çalıştırılabilir dosya uyarıları.',
+    noticeTitle: 'Güvenlik ve doğrulama bilgilendirmesi',
+    noticeBody: 'Özet doğrulaması yalnızca güvenilir bir beklenen özetle tutarlılığı ölçer; dosyanın zararsız olduğunu tek başına kanıtlamaz. İndirilen dosyalar asla otomatik çalıştırılmaz. Windows dijital imza kontrolü ve Defender taraması yerel Windows Tauri sürümünde çalışır; bu Linux önizlemesinde yapılmaz.',
     checkFileTitle: 'İndirilen Dosyayı Doğrula',
-    selectDownload: 'Tamamlanan dosya seçin',
-    expectedChecksum: 'Güvenilir beklenen SHA-256 (isteğe bağlı)',
+    expectedChecksum: 'Beklenen SHA-256 (64 hex) veya SHA-512 (128 hex)',
     verifyButton: 'Doğrulamayı Çalıştır',
-    historyTitle: 'Doğrulama Geçmişi',
-    noHistory: 'Henüz doğrulama kaydı yok. Otomatik bütünlük kaydı oluşturmak için bir indirme tamamlayın.',
+    historyTitle: 'Güvenlik Raporları ve Geçmiş',
+    noHistory: 'Henüz güvenlik raporu yok. Rapor oluşturmak için bir indirme tamamlayın.',
     noCompleted: 'Manuel özet doğrulaması için önce bir indirme tamamlayın.',
-  },
-  settings: {
-    title: 'Ayarlar',
-    subtitle: 'Tüm tercihler yerel olarak saklanır. Telemetri yok, hesap zorunluluğu yok, izleme yok.',
-    generalSection: 'Genel ve Depolama',
-    networkSection: 'Bant Genişliği ve Bağlantılar',
-    recoverySection: 'Yeniden Deneme ve Kurtarma',
-    browserSection: 'Tarayıcı Entegrasyonu',
-    appearanceSection: 'Görünüm ve Dil',
-    architectureSection: 'Masaüstü Çalışma Zamanı ve Güncellemeler',
-    themeLabel: 'Tema',
-    themeDark: 'Koyu',
-    themeLight: 'Açık',
-    themeSystem: 'Sistem',
-    languageLabel: 'Dil',
-    defaultDir: 'Varsayılan indirme klasörü',
-    maxSimultaneous: 'En fazla eşzamanlı indirme',
-    connectionsPerDownload: 'İndirme başına varsayılan bağlantı',
-    bandwidthProfile: 'Bant genişliği profili',
-    profileUnrestricted: 'Sınırsız',
-    profileGaming: 'Oyun modu (512 KB/sn)',
-    profileStreaming: 'Video akış modu (2 MB/sn)',
-    profileCustom: 'Özel sınır',
-    globalSpeedLimit: 'Genel hız sınırı (KB/sn, 0 = sınırsız)',
-    perDownloadLimit: 'İndirme başına varsayılan sınır (KB/sn)',
-    autoRetry: 'Geçici hatalarda otomatik yeniden dene',
-    maxRetries: 'En fazla yeniden deneme',
-    retryInterval: 'Yeniden deneme taban süresi (saniye)',
-    autoResumeStartup: 'Başlangıçta kesilen indirmeleri otomatik sürdür',
-    clipboardMonitoring: 'İndirilebilir bağlantı yapıştırıldığında sor',
-    autoOrganize: 'Dosyaları kategori klasörlerine otomatik ayır',
-    autoVerify: 'Tamamlandıktan sonra otomatik SHA-256 hesapla',
-    cleanupTemp: 'İptal edildiğinde geçici parça dosyalarını temizle',
-    browserInterception: 'Tarayıcı indirme yakalamayı etkinleştir (Native Messaging)',
-    excludedDomains: 'Hariç tutulan alan adları (virgülle ayrılmış)',
-    savedToast: 'Ayarlar yerel olarak kaydedildi.',
   },
   clipboard: {
     detectedTitle: 'İndirilebilir bağlantı algılandı',
-    detectedBody: 'Bu bağlantıyı MRZ Download Manager ile indirmek ister misiniz?',
   },
 };
 
 export function getTranslations(lang: LanguageCode): Translations {
   return lang === 'tr' ? tr : en;
+}
+
+export function localizeCategory(name: string, lang: LanguageCode): string {
+  if (lang === 'en') return name;
+  const map: Record<string, string> = {
+    Documents: 'Belgeler',
+    Pictures: 'Görseller',
+    Images: 'Görseller',
+    Videos: 'Videolar',
+    Music: 'Müzik',
+    Archives: 'Arşivler',
+    Software: 'Yazılım',
+    Other: 'Diğer',
+  };
+  return map[name] || name;
 }

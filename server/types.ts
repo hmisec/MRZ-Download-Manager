@@ -10,14 +10,7 @@ export type DownloadStatus =
   | 'Failed'
   | 'Cancelled';
 
-export type DownloadCategory =
-  | 'Documents'
-  | 'Videos'
-  | 'Music'
-  | 'Images'
-  | 'Archives'
-  | 'Software'
-  | 'Other';
+export type DownloadCategory = string;
 
 export type BandwidthProfileId = 'unrestricted' | 'gaming' | 'streaming' | 'custom';
 
@@ -41,14 +34,20 @@ export interface VerificationRecord {
   filename: string;
   checkedAt: string;
   sha256: string;
-  expectedSha256: string | null;
+  sha512: string;
+  expectedChecksum: string | null;
+  expectedAlgorithm: 'sha256' | 'sha512' | null;
   checksumMatched: boolean | null;
   fileSizeBytes: number;
   expectedSizeBytes: number | null;
   sizeMatched: boolean | null;
+  declaredMime: string | null;
   detectedMime: string | null;
   detectedSignature: string | null;
+  mimeMismatchWarning: boolean;
   isExecutableWarning: boolean;
+  digitalSignatureStatus: 'not_available_in_preview';
+  antivirusScanStatus: 'not_scanned_in_preview';
   sourceDomain: string;
   status: 'verified' | 'mismatch' | 'calculated_only' | 'warning' | 'missing';
 }
@@ -75,10 +74,13 @@ export interface DownloadItem {
   lastModified: string | null;
   expectedSha256: string | null;
   actualSha256: string | null;
+  actualSha512: string | null;
   verificationStatus: 'unverified' | 'verified' | 'mismatch' | 'calculated_only' | 'warning';
+  mimeMismatchWarning: boolean;
   isExecutableWarning: boolean;
   isMedia: boolean;
   queueId: string;
+  profileId: string;
   priority: 'high' | 'normal' | 'low';
   retryCount: number;
   maxRetries: number;
@@ -101,7 +103,20 @@ export interface QueueProfile {
   scheduleStart: string; // HH:mm
   scheduleEnd: string;   // HH:mm
   autoStartNext: boolean;
+  shutdownAfterComplete: boolean;
   createdAt: string;
+}
+
+export interface DownloadProfile {
+  id: string;
+  name: string;
+  description: string;
+  connections: number;
+  speedLimitKbps: number;
+  maxRetries: number;
+  autoResume: boolean;
+  scheduleOnly: boolean;
+  builtIn: boolean;
 }
 
 export interface CategoryRule {
@@ -111,6 +126,77 @@ export interface CategoryRule {
   extensions: string[];
   mimePrefixes: string[];
   enabled: boolean;
+  custom?: boolean;
+}
+
+export interface PluginEntry {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  source: string;
+  signatureStatus: 'unsigned_local' | 'verified' | 'unverified';
+  permissions: string[];
+  enabled: boolean;
+  requiresApproval: boolean;
+}
+
+export interface StatsEvent {
+  id: string;
+  timestamp: string;
+  type: 'completed' | 'failed' | 'retry';
+  category: DownloadCategory;
+  bytes: number;
+  avgSpeedBps: number;
+  peakSpeedBps: number;
+}
+
+export interface StatisticsSummary {
+  totalCompletedFiles: number;
+  totalDownloadedBytes: number;
+  dailyBytes: number;
+  weeklyBytes: number;
+  monthlyBytes: number;
+  averageSpeedBps: number;
+  peakSpeedBps: number;
+  failedCount: number;
+  retryCount: number;
+  byCategory: { category: string; count: number; bytes: number }[];
+}
+
+export interface LinkAnalysisResult {
+  valid: boolean;
+  reachable: boolean;
+  isInternalTest: boolean;
+  normalizedUrl: string;
+  hostname: string;
+  statusCode: number | null;
+  filename: string;
+  totalBytes: number | null;
+  mimeType: string;
+  supportsRange: boolean;
+  serverHeader: string | null;
+  etag: string | null;
+  lastModified: string | null;
+  recommendedConnections: number;
+  isExecutableWarning: boolean;
+  warning: string | null;
+  error: string | null;
+}
+
+export interface DuplicateCheckResult {
+  hasDuplicate: boolean;
+  matchType: 'none' | 'filename_and_hash' | 'filename_and_size' | 'filename_only';
+  existing: {
+    id: string;
+    filename: string;
+    status: DownloadStatus;
+    totalBytes: number | null;
+    actualSha256: string | null;
+    destinationPath: string | null;
+  } | null;
+  suggestedFilename: string;
 }
 
 export interface SpeedSample {
@@ -128,6 +214,7 @@ export interface AppSettings {
   bandwidthProfile: BandwidthProfileId;
   gamingProfileLimitKbps: number;
   streamingProfileLimitKbps: number;
+  defaultDownloadProfileId: string;
   autoRetry: boolean;
   maxRetries: number;
   retryIntervalSeconds: number;
@@ -138,18 +225,28 @@ export interface AppSettings {
   language: LanguageCode;
   autoOrganizeByCategory: boolean;
   autoVerifySha256: boolean;
+  autoVerifySha512: boolean;
   cleanupTempOnCancel: boolean;
   checkUpdatesManually: boolean;
   browserInterceptionEnabled: boolean;
+  browserConfirmBeforeAdd: boolean;
+  browserPreventDuplicateLinks: boolean;
+  browserCapturedExtensions: string[];
   excludedDomains: string[];
+  portableModePreference: boolean;
+  privacyBlockTelemetry: boolean;
 }
 
 export interface PersistedState {
   schemaVersion: number;
   downloads: DownloadItem[];
   queues: QueueProfile[];
+  profiles: DownloadProfile[];
   categoryRules: CategoryRule[];
   verifications: VerificationRecord[];
+  plugins: PluginEntry[];
+  statsEvents: StatsEvent[];
+  peakSpeedBps: number;
   settings: AppSettings;
 }
 
@@ -168,8 +265,11 @@ export interface TestScenarioInfo {
 export interface DashboardSnapshot {
   downloads: DownloadItem[];
   queues: QueueProfile[];
+  profiles: DownloadProfile[];
   categoryRules: CategoryRule[];
   verifications: VerificationRecord[];
+  plugins: PluginEntry[];
+  statistics: StatisticsSummary;
   settings: AppSettings;
   metrics: {
     currentSpeedBps: number;
@@ -188,5 +288,6 @@ export interface DashboardSnapshot {
     engine: string;
     platform: string;
     storageDir: string;
+    portableModeActive: boolean;
   };
 }

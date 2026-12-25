@@ -9,7 +9,7 @@ interface SecurityCenterViewProps {
   verifications: VerificationRecord[];
   language: 'en' | 'tr';
   t: Translations;
-  onVerify: (id: string, expectedSha256?: string) => Promise<void>;
+  onVerify: (id: string, expectedChecksum?: string) => Promise<void>;
 }
 
 export function SecurityCenterView({
@@ -19,6 +19,7 @@ export function SecurityCenterView({
   t,
   onVerify,
 }: SecurityCenterViewProps) {
+  const isTr = language === 'tr';
   const completed = downloads.filter((d) => d.status === 'Completed');
   const [selectedId, setSelectedId] = useState(completed[0]?.id || '');
   const [expectedHex, setExpectedHex] = useState('');
@@ -43,7 +44,6 @@ export function SecurityCenterView({
         <p className="mt-1 text-sm text-slate-500 dark:text-[#8B98A9]">{t.security.subtitle}</p>
       </div>
 
-      {/* Honest integrity notice */}
       <div className="p-4 bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-xl flex items-start gap-3">
         <Info className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
         <div className="text-xs leading-relaxed text-slate-600 dark:text-[#98A6B8]">
@@ -52,7 +52,6 @@ export function SecurityCenterView({
         </div>
       </div>
 
-      {/* Manual verification form */}
       <div className="p-5 bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-xl space-y-4">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EEF2F6] inline-flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-blue-500" />
@@ -84,7 +83,7 @@ export function SecurityCenterView({
             <button
               type="submit"
               disabled={busy}
-              className="lg:col-span-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="lg:col-span-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
             >
               {t.security.verifyButton}
             </button>
@@ -92,7 +91,6 @@ export function SecurityCenterView({
         )}
       </div>
 
-      {/* Verification history */}
       <div className="bg-white dark:bg-[#11161E] border border-slate-200 dark:border-[#222B38] rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#222B38]">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EEF2F6]">{t.security.historyTitle}</h3>
@@ -104,9 +102,9 @@ export function SecurityCenterView({
             {verifications.map((rec) => {
               const isVerified = rec.status === 'verified';
               const isMismatch = rec.status === 'mismatch';
-              const isWarn = rec.status === 'warning' || rec.isExecutableWarning;
+              const isWarn = rec.status === 'warning' || rec.isExecutableWarning || rec.mimeMismatchWarning;
               return (
-                <div key={rec.id} className="p-4 flex flex-col gap-1.5">
+                <div key={rec.id} className="p-5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-sm font-medium text-slate-900 dark:text-[#EEF2F6] truncate">
                       {rec.filename}
@@ -134,13 +132,37 @@ export function SecurityCenterView({
                       {t.verification[rec.status]}
                     </div>
                   </div>
+
                   <div className="text-xs text-slate-500 dark:text-[#8B98A9] font-mono tabular-nums">
                     {formatBytes(rec.fileSizeBytes)} · {rec.sourceDomain} · {formatShortDate(rec.checkedAt, language)}
                     {rec.detectedSignature ? ` · ${rec.detectedSignature}` : ''}
                   </div>
+
+                  <div className="text-[11px] text-slate-500 dark:text-[#8B98A9]">
+                    {isTr ? 'Dijital İmza:' : 'Digital Signature:'}{' '}
+                    <span>{isTr ? 'Windows yerel derlemesinde kontrol edilir' : 'Checked in native Windows build'}</span>
+                    <span aria-hidden="true"> · </span>
+                    {isTr ? 'Antivirüs:' : 'Antivirus:'}{' '}
+                    <span>{isTr ? 'Bu önizlemede taranmadı' : 'Not scanned in preview'}</span>
+                  </div>
+
+                  {rec.mimeMismatchWarning && (
+                    <div className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      {isTr
+                        ? `Uzantı ile tespit edilen dosya türü uyuşmuyor (${rec.detectedMime}).`
+                        : `File extension does not match detected content type (${rec.detectedMime}).`}
+                    </div>
+                  )}
+
                   {rec.sha256 && (
                     <div className="text-[11px] font-mono text-slate-600 dark:text-[#98A6B8] break-all">
                       SHA-256: {rec.sha256}
+                    </div>
+                  )}
+                  {rec.sha512 && (
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-[#7A889A] break-all">
+                      SHA-512: {rec.sha512}
                     </div>
                   )}
                 </div>
