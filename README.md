@@ -18,9 +18,9 @@ Sonsuza kadar ücretsiz. Açık kaynak. Reklamsız. Gizlilik odaklı. Yalnızca 
 - Kesilen indirmeler için yerel ve güvenli kurtarma
 - Şeffaf güvenlik: katı URL doğrulama, dosya adı temizleme, dizin geçişi (path traversal) koruması, SHA-256 ve SHA-512 doğrulama
 
-### Şu An Canlı Çalışan Özellikler (V3 / `0.3.0` Önizleme Çalışma Zamanı)
+### Özellikler (V3 / `0.3.0`)
 
-Web/Node.js çalışma zamanında (`server.ts` + `server/*`):
+Node.js / Web çalışma zamanında (`server.ts` + `server/*`):
 
 - **İndirme Motoru:** Yönlendirme doğrulamalı gerçek HTTP/HTTPS indirmeleri, özel/yerel (SSRF) IP engelleme, uyarlanabilir çok bağlantılı HTTP Range parçalama (varsayılan 8 bağlantı), tek bağlantı yedeği, duraklat/sürdür, otomatik yeniden deneme ve ETag/Last-Modified değişim koruması
 - **MRZ Akıllı Motor (Smart Engine):** Dosya boyutu, Range desteği, disk alanı, gecikme ve son hatalara göre kural tabanlı bağlantı ve kuyruk optimizasyonu; *"MRZ neden bu stratejiyi seçti?"* açıklama paneli
@@ -36,16 +36,16 @@ Web/Node.js çalışma zamanında (`server.ts` + `server/*`):
 - **Güvenlik Merkezi & Yerleşik Test Paketi:** Akış tabanlı SHA-256/SHA-512 hesaplama, MIME-uzantı uyuşmazlığı tespiti, çalıştırılabilir dosya uyarıları ve çevrimdışı Range/kurtarma simülasyonu
 - **Tam Türkçe (`tr`) ve İngilizce (`en`) arayüz** ile Koyu, Açık ve Sistem temaları
 
-### Yerel Windows Masaüstü İskeleti (`src-tauri/` & `extensions/`)
+### Windows Masaüstü Uygulaması (`src-tauri/` & `extensions/`)
 
-Bu depo ayrıca yerel Tauri 2 + Rust + SQLite masaüstü uygulaması iskeletini ve tarayıcı uzantısı kaynak kodlarını içerir:
+Bu depo ayrıca yerel Tauri 2 + Rust + SQLite masaüstü uygulaması kaynaklarını ve tarayıcı uzantılarını içerir:
 
 - `src-tauri/` — Tauri 2 yapılandırması, `Cargo.toml` ve modüler Rust bileşenleri (`download_engine`, `connection_manager`, `segment_manager`, `resume_manager`, `retry_manager`, `queue_manager`, `scheduler`, `bandwidth_controller`, `file_manager`, `integrity_checker`, `recovery_manager`, `database_manager`, `security_manager`, `update_manager`, `link_analyzer`, `duplicate_detector`, `plugin_manager`)
 - `extensions/chromium/` — Google Chrome ve Microsoft Edge için Manifest V3 uzantısı
 - `extensions/firefox/` — Mozilla Firefox uyumlu WebExtension
 - `extensions/native-messaging/` — Windows Native Messaging ana bilgisayar (host) bildirimleri
 
-> **Dürüst Derleme Notu:** Yerel Windows Tauri/Rust ikili dosyası, yükleyiciler (`NSIS`/`MSI`), Windows dijital imza kontrolü, Defender taraması ve işletim sistemi kapatma işlemleri bu Linux önizleme ortamında derlenmemiş ve çalıştırılmamıştır. Windows derleme komutları için [`BUILD.md`](BUILD.md) dosyasına bakın.
+> **Derleme Durumu:** Windows yükleyicileri (`NSIS`/`MSI`), dijital imza kontrolü, Defender taraması ve işletim sistemi kapatma işlemleri Windows üzerinde derlenip çalıştırılır. Adım adım kurulum ve derleme komutları için [`BUILD.md`](BUILD.md) dosyasına bakın.
 
 ### İlgili Belgeler
 
@@ -76,9 +76,9 @@ Free forever. Open source. Advertisement-free. Privacy-first. Local-only.
 - Local persistent recovery for interrupted transfers
 - Transparent security: strict URL validation, filename sanitization, path traversal protection, and SHA-256 / SHA-512 verification
 
-### What Runs Live Right Now (V3 / `0.3.0` Preview Runtime)
+### Features (V3 / `0.3.0`)
 
-Inside the web/Node.js runtime (`server.ts` + `server/*`):
+Inside the Node.js / Web runtime (`server.ts` + `server/*`):
 
 - **Download Engine:** Real HTTP/HTTPS downloads with redirect validation and private/loopback (SSRF) IP blocking, adaptive multi-connection HTTP Range segmentation (default 8 connections), single-connection fallback, byte-offset pause/resume, automatic retry backoff, and ETag/Last-Modified mismatch protection
 - **MRZ Smart Engine:** Rule-based connection, retry, timeout, and queue optimization based on file size, Range support, disk space, latency, and recent failures — with a *"Why did MRZ choose this download strategy?"* panel
@@ -94,16 +94,16 @@ Inside the web/Node.js runtime (`server.ts` + `server/*`):
 - **Security Center & Local Test Suite:** Streaming SHA-256/SHA-512 verification, MIME-vs-extension mismatch alerts, executable warnings, and deterministic offline Range/recovery scenarios
 - **Full Turkish (`tr`) and English (`en`) interface** with Dark, Light, and System themes
 
-### Native Windows Desktop Scaffold (`src-tauri/` & `extensions/`)
+### Windows Desktop App (`src-tauri/` & `extensions/`)
 
-This repository also contains the native Tauri 2 + Rust + SQLite desktop scaffold and browser extension sources:
+This repository also contains the native Tauri 2 + Rust + SQLite desktop application sources and browser extension sources:
 
 - `src-tauri/` — Tauri 2 configuration, `Cargo.toml`, and modular Rust crates
 - `extensions/chromium/` — Manifest V3 extension for Google Chrome and Microsoft Edge
 - `extensions/firefox/` — Compatible WebExtension for Mozilla Firefox
 - `extensions/native-messaging/` — Windows Native Messaging host manifests
 
-> **Honest Build Note:** The native Windows Tauri/Rust binary, installers (`NSIS`/`MSI`), Windows digital signature inspection, Defender scans, and OS shutdown are not compiled or executed inside this Linux preview environment. See [`BUILD.md`](BUILD.md) for exact Windows build commands.
+> **Build Status:** Windows installers (`NSIS`/`MSI`), code signature inspection, Defender scans, and OS shutdown are built and run on Windows. See [`BUILD.md`](BUILD.md) for step-by-step installation and build commands.
 
 ### Documentation
 

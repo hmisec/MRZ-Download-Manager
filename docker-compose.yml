@@ -1,0 +1,12 @@
+services:
+  mrz-download-manager:
+    build: .
+    container_name: mrz-download-manager
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    volumes:
+      - ./data:/app/data

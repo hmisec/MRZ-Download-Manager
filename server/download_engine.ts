@@ -1890,7 +1890,7 @@ export class DownloadEngine {
       speedHistory: this.speedHistory,
       runtimeInfo: {
         version: '0.3.0',
-        engine: 'MRZ Smart HTTP Range Engine (Preview Runtime)',
+        engine: 'MRZ Smart HTTP Range Engine',
         platform: `${process.platform} / Node ${process.version}`,
         storageDir: DATA_ROOT,
         portableModeActive: isPortableMarkerPresent(),

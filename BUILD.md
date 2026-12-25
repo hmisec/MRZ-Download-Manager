@@ -24,6 +24,19 @@ npm run build
 npm start
 ```
 
+### Docker ile Çalıştırma
+
+```bash
+docker compose up -d --build
+```
+
+Tarayıcıda `http://localhost:3000` adresini açın. İndirilen dosyalar ve uygulama durumu `./data` klasöründe kalıcı olarak saklanır. Docker Compose olmadan:
+
+```bash
+docker build -t mrz-download-manager .
+docker run -d --name mrz-download-manager -p 3000:3000 -v "$(pwd)/data:/app/data" --restart unless-stopped mrz-download-manager
+```
+
 ### Yerel Windows Masaüstü Uygulamasını Derleme (Tauri 2 + Rust)
 
 Windows 10/11 gereksinimleri:
@@ -72,6 +85,19 @@ npx tsx --test --test-concurrency=1 server/v2.test.ts server/v3.test.ts
 npm run lint
 npm run build
 npm start
+```
+
+### Running with Docker
+
+```bash
+docker compose up -d --build
+```
+
+Open `http://localhost:3000`. Downloads and application state persist in `./data`. Without Docker Compose:
+
+```bash
+docker build -t mrz-download-manager .
+docker run -d --name mrz-download-manager -p 3000:3000 -v "$(pwd)/data:/app/data" --restart unless-stopped mrz-download-manager
 ```
 
 ### Building the Native Windows Desktop App (Tauri 2 + Rust)

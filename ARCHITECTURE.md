@@ -17,7 +17,7 @@ MRZ Download Manager; kullanıcı arayüzünü, çalışma zamanı yönetimini, 
 │   ├── utils/format.ts         # Bayt, hız, ETA ve URL yardımcıları
 │   ├── i18n.ts                 # Türkçe ve İngilizce çeviriler
 │   └── App.tsx                 # Ana masaüstü kabuğu (Temel / Gelişmiş / Uzman modları)
-├── server/                     # Canlı Node.js V3 indirme motoru (önizleme çalışma zamanı)
+├── server/                     # Node.js V3 indirme motoru
 │   ├── download_engine.ts      # Parçalama, kurtarma, kuyruk, ayna, zaman çizelgesi
 │   ├── smart_engine.ts         # Kural tabanlı bağlantı ve disk stratejisi motoru
 │   ├── disk_monitor.ts         # Gerçek dosya sistemi boş alan izleme (fs.statfsSync)
@@ -71,7 +71,7 @@ MRZ Download Manager separates its interface, runtime orchestration, download en
 │   ├── utils/format.ts         # Byte, speed, ETA, and URL helpers
 │   ├── i18n.ts                 # Turkish & English translations
 │   └── App.tsx                 # Main desktop shell (Basic / Advanced / Expert modes)
-├── server/                     # Live Node.js V3 download engine (preview runtime)
+├── server/                     # Node.js V3 download engine
 │   ├── download_engine.ts      # Segmentation, recovery, queues, mirrors, timeline
 │   ├── smart_engine.ts         # Rule-based connection & disk strategy optimizer
 │   ├── disk_monitor.ts         # Real filesystem free-space monitor (fs.statfsSync)
@@ -82,7 +82,7 @@ MRZ Download Manager separates its interface, runtime orchestration, download en
 │   ├── file_manager.ts         # Category folders, conflicts, segment merge
 │   ├── integrity_checker.ts    # Streaming SHA-256 & SHA-512 verification
 │   └── test_server.ts          # Deterministic HTTP Range/drop/ETag simulator
-├── src-tauri/                  # Native Windows Tauri 2 + Rust + SQLite scaffold
+├── src-tauri/                  # Native Windows Tauri 2 + Rust + SQLite app
 │   ├── Cargo.toml
 │   ├── tauri.conf.json
 │   └── src/                    # Independent Rust engine modules

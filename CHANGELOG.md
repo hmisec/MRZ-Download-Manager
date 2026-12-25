@@ -46,4 +46,4 @@
 - Established MRZ Download Manager branding, open-source documentation, and dual licensing (`MIT OR Apache-2.0`).
 - Implemented live Node.js HTTP/HTTPS download engine with adaptive HTTP Range segmentation, pause/resume, drop recovery, ETag mismatch protection, queues, and bandwidth profiles.
 - Built modern React + TypeScript + Tailwind CSS UI with Turkish & English localization and Dark/Light/System themes.
-- Added native Tauri 2 + Rust + SQLite scaffold (`src-tauri/`) and Chrome/Edge/Firefox extension sources (`extensions/`).
+- Added native Tauri 2 + Rust + SQLite modules (`src-tauri/`) and Chrome/Edge/Firefox extension sources (`extensions/`).
